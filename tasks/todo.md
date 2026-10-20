@@ -123,3 +123,18 @@
 - Normalized mode compares each run by percentage of its own token target.
 - PNG, standalone SVG, and tidy CSV exports were generated and independently opened/validated.
 - Playwright verified shared-link restoration and 390px mobile layout with no horizontal overflow or application errors.
+
+## Tooltip freshness consistency
+
+- [x] Reproduce the mismatch between the live run legend and hover tooltip.
+- [x] Make the tooltip use the same freshness calculation as the legend.
+- [x] Add a regression test and run the full unit and JavaScript syntax checks.
+
+### Tooltip freshness review
+
+- Root cause: the legend was fixed to prefer `live_tip.age` for live runs, but
+  the tooltip still calculated age from `updated_ts` / `wb_ts`. For `20b 256N`,
+  the live tip was about one minute old while `updated_ts` was 9.16 days old.
+- The tooltip now delegates to `runAge(chain)`, so both surfaces use identical
+  freshness semantics.
+- Fourteen unit tests, JavaScript syntax checks, and `git diff --check` pass.

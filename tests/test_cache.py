@@ -218,6 +218,14 @@ class CacheManagerTest(unittest.TestCase):
         index_file.write_text("second")
         self.assertEqual(read_index(index_file), b"second")
 
+    def test_tooltip_uses_same_freshness_as_run_legend(self):
+        app = Path(__file__).parents[1] / "js" / "app.js"
+        script = app.read_text()
+        tooltip = script[script.index("function tooltipHtml"):script.index("function renderFocus")]
+
+        self.assertIn("runAge(chain)", tooltip)
+        self.assertNotIn("Date.now()/1000-updated", tooltip)
+
 
 if __name__ == "__main__":
     unittest.main()
