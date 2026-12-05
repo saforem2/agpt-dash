@@ -33,3 +33,30 @@ Test:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+## Release gate
+
+`tools/release_gate.py` decides whether a build may be called ready. It never
+commits, pushes, restarts the service, or touches the network.
+
+```bash
+python3 tools/release_gate.py check     # machine checks only
+python3 tools/release_gate.py release   # machine checks + interactive human gate
+```
+
+`check` runs: python compile, `python3 -m unittest`, `node --check` on every
+`js/*.js`, a SHA-256 pin of every vendored file under `webassets/` (manifest:
+`tools/assets.sha256`; the gate never writes it), existence of referenced
+assets, and a clean `git status --porcelain`. Any failure exits non-zero.
+
+`webassets/` is a frozen input: vendored ECharts and GridStack bytes are pinned
+and must never be reformatted, minified again, or rewritten by tooling. If one
+ever changes by hand, update `tools/assets.sha256` in the same commit and say
+why.
+
+`machine checks` cannot see whether the page looks right or the telemetry is
+plausible. `release` therefore stops on a human gate: three confirmations
+(UI, telemetry, deployment) followed by a per-run token you must read off the
+screen and retype. Nothing is saved, so it cannot be satisfied in advance,
+and it refuses to run without a TTY. The gate does not restart `sh.samf.agpt-dash`
+(mbph, 127.0.0.1:8720) or mbpr's `:8721` — that stays your call.
+
