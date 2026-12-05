@@ -1,13 +1,24 @@
-const CHART_COLORS_LIGHT = ["#4c78a8","#e45756","#54a24b","#f58518","#8f6db0","#72b7b2","#d45087","#9d755d","#6b778d","#c49a00","#7a5195","#2f8f83"];
-const CHART_COLORS_DARK = ["#6ea8dc","#ff7b7b","#7bc96f","#ffa94d","#b99add","#75d5ce","#ff87b2","#d0a275","#a6b0c3","#f0c84b","#c7a0dc","#5fd0c8"];
+// Series colors come from the kitty/ghostty terminal palettes (dark = cyberdream,
+// light = Catppuccin-Latte-derived), deepened on white to hold >=4.5:1 contrast.
+// They live in CSS custom properties so the charts and DOM cannot drift apart.
+const CHART_COLORS_DARK = ["#00b3e3","#ffff00","#fc1a70","#36ce5e","#f2ab47","#b388ff","#84d6eb","#ff5252","#b1ff59","#ef7fff","#38d9a9","#ff00ff"];
+const CHART_COLORS_LIGHT = ["#1e66f5","#d52f83","#0a8746","#a6671f","#8260cc","#00838f","#d73e33","#098195","#5b5bd6","#b34700","#e01a80","#6b7c1e"];
 
-const chartDark = () => document.body.classList.contains("dark");
-const chartColor = index => (chartDark() ? CHART_COLORS_DARK : CHART_COLORS_LIGHT)[index % CHART_COLORS_LIGHT.length];
-const chartAxis = label => ({
-  label,
-  stroke: chartDark() ? "#aeb4bf" : "#5d626c",
-  grid:{stroke:chartDark() ? "#2c313a" : "#e3e6eb"},
-  ticks:{stroke:chartDark() ? "#3a3f49" : "#c7ccd4"},
+const chartDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
+const cssVar = (name, fallback) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback; };
+const chartColor = index => {
+  const fromCss = cssVar(`--series-${(index % 12) + 1}`, "");
+  if (fromCss) return fromCss;
+  return (chartDark() ? CHART_COLORS_DARK : CHART_COLORS_LIGHT)[index % CHART_COLORS_LIGHT.length];
+};
+const chartTheme = () => ({
+  fg: cssVar("--fg", chartDark() ? "#cccccc" : "#4c4f69"),
+  muted: cssVar("--muted", chartDark() ? "#99998f" : "#6c6f85"),
+  grid: cssVar("--grid", chartDark() ? "#2e2e2a" : "#e4e1da"),
+  tick: cssVar("--tick", chartDark() ? "#3f3f39" : "#c9c6be"),
+  panel: cssVar("--panel", chartDark() ? "#232321" : "#f6f5f1"),
+  accent: cssVar("--accent", chartDark() ? "#ef7fff" : "#d52f83"),
+  accentInk: cssVar("--accent-ink", chartDark() ? "#1c1c1c" : "#ffffff"),
 });
 
 function percentileRange(columns){
@@ -29,57 +40,106 @@ function scoreRange(columns){
   return [Math.max(0,low),Math.min(1,high)];
 }
 
+// ECharts wrapper. Keeps the call shape used by app.js as close as possible to the
+// old uPlot wrapper: (el, label, items, options) -> chart instance or null.
+// items: [{ key, label, color, live, data: [[x, y], ...] }]
 function multiSeriesChart(el, label, items, options={}){
   const prepared=(items||[]).filter(item=>Array.isArray(item.data)&&item.data.length>1);
   el.innerHTML="";
-  if(!prepared.length){el.innerHTML='<div class="empty-state">No data available.</div>';return null;}
-  const steps=[...new Set(prepared.flatMap(item=>item.data.map(point=>point[0])))].sort((a,b)=>a-b);
-  const columns=[steps];
-  for(const item of prepared){
-    const values=new Map(item.data);
-    columns.push(steps.map(step=>{
-      const value=values.has(step)?values.get(step):null;
-      return options.logY && !(value>0) ? null : value;
-    }));
+  if(!prepared.length){
+    const msg=(items||[]).length
+      ? `${items.length} run(s) selected, but none have data for this metric.`
+      : "No runs selected.";
+    el.innerHTML=`<div class="empty-state">${msg} <button type="button" class="link-button" data-show-all="1">Show all runs</button></div>`;
+    el.querySelector("[data-show-all]").onclick=()=>{window.dispatchEvent(new CustomEvent("agpt:show-all-runs"));};
+    return null;
   }
-  const clipped=options.clip ? percentileRange(columns.slice(1)) : null;
-  const fixed=typeof options.range==="function" ? options.range(columns.slice(1)) : options.range;
-  const xLabel=options.progressAxis ? "run progress (%)" : options.tokensAxis ? "tokens seen (billions)" : "training step (cumulative)";
-  let tooltip=null;
-  const showTooltip=(u,seriesIndex,dataIndex)=>{
-    if(!options.tooltip||seriesIndex<1||dataIndex==null||columns[seriesIndex]?.[dataIndex]==null){if(tooltip)tooltip.hidden=true;return;}
-    const item=prepared[seriesIndex-1],x=columns[0][dataIndex],value=columns[seriesIndex][dataIndex];
-    if(!tooltip){tooltip=document.createElement("div");tooltip.className="chart-tooltip";tooltip.hidden=true;el.appendChild(tooltip);}
-    tooltip.innerHTML=options.tooltip(item,x,value);
-    tooltip.hidden=false;
-    const left=Math.min(el.clientWidth-tooltip.offsetWidth-8,Math.max(8,u.cursor.left+12));
-    const top=Math.min(el.clientHeight-tooltip.offsetHeight-8,Math.max(8,u.cursor.top+12));
-    tooltip.style.left=`${left}px`;tooltip.style.top=`${top}px`;
-  };
-  return new uPlot({
-    width:Math.max(260,Math.floor(options.width||el.clientWidth||640)),
-    height:options.height||320,
-    title:options.title||label,
-    series:[{label:xLabel},...prepared.map(item=>({
-      label:item.label, stroke:item.color, width:item.live?2.6:1.6,
-      alpha:item.live?1:.68, spanGaps:true, points:{show:!!options.points,size:4},
-    }))],
-    axes:[
-      {...chartAxis(options.compact?"":xLabel),size:options.compact?30:50},
-      {...chartAxis(options.compact?"":label),...(options.scientific?{values:(u,ticks)=>ticks.map(value=>value==null?"":value.toExponential(2)),size:62}:{})},
-    ],
-    scales:{x:{time:false},y:{distr:options.logY?3:1,...((fixed||clipped)?{range:fixed||clipped}:{})}},
-    legend:{show:false}, cursor:{focus:{prox:10}},
-    hooks:{setCursor:[u=>{
-      if(!options.tooltip)return;
-      let closest=-1,distance=Infinity;
-      for(let i=1;i<u.series.length;i++){
-        const idx=u.cursor.idx,value=idx==null?null:columns[i]?.[idx];
-        if(value==null)continue;
-        const y=u.valToPos(value,"y"),delta=Math.abs(y-u.cursor.top);
-        if(delta<distance){distance=delta;closest=i;}
-      }
-      showTooltip(u,closest,u.cursor.idx);
-    }]},
-  },columns,el);
+  if(typeof echarts === "undefined"){
+    el.innerHTML='<div class="empty-state">ECharts failed to load.</div>';
+    return null;
+  }
+  const theme = chartTheme();
+  const xLabel = options.progressAxis ? "run progress (%)" : options.tokensAxis ? "tokens seen (billions)" : "training step (cumulative)";
+  const allY = prepared.flatMap(item=>item.data.map(p=>p[1])).filter(v => v != null && (!options.logY || v > 0));
+  const clipped = options.clip ? percentileRange(prepared.map(item=>item.data.map(p=>p[1]))) : null;
+  const fixed = typeof options.range === "function" ? options.range(prepared.map(item=>item.data.map(p=>p[1]))) : options.range;
+  const yMin = fixed?.[0] ?? clipped?.[0];
+  const yMax = fixed?.[1] ?? clipped?.[1];
+
+  const chartEl = document.createElement("div");
+  chartEl.className = "echart-host";
+  chartEl.style.width = "100%";
+  chartEl.style.height = (options.height || 320) + "px";
+  el.appendChild(chartEl);
+  const chart = echarts.init(chartEl, null, {renderer: "canvas"});
+
+  const series = prepared.map(item => ({
+    name: item.label,
+    type: "line",
+    // Sparse series (eval history can be a handful of checkpoints) get visible symbols so the
+    // line doesn't read as continuous interpolation between measurements.
+    showSymbol: options.points ?? item.data.length <= 20,
+    symbolSize: options.points ? 6 : 5,
+    smooth: false,
+    connectNulls: true,
+    lineStyle: { width: item.live ? 2.4 : 1.6, color: item.color, opacity: item.live ? 1 : 0.75 },
+    itemStyle: { color: item.color },
+    emphasis: { focus: "series" },
+    data: item.data.map(([x, y]) => [x, (options.logY && !(y > 0)) ? null : y]),
+    z: item.live ? 5 : 3,
+  }));
+
+  chart.setOption({
+    animation: false,
+    grid: { left: 44, right: 12, top: options.title === false ? 8 : 28, bottom: 28, containLabel: true },
+    title: options.title === false ? undefined : { text: options.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "cross", lineStyle: { color: theme.tick } },
+      backgroundColor: cssVar("--card", theme.panel),
+      borderColor: theme.tick,
+      textStyle: { color: theme.fg, fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+      formatter(params){
+        const rows = params.filter(p => p.value && p.value[1] != null);
+        if(!rows.length) return "";
+        const x = rows[0].value[0];
+        const xText = options.progressAxis ? `${Number(x).toFixed(1)}%` : options.tokensAxis ? `${Number(x).toFixed(1)}B` : Math.round(x).toLocaleString();
+        const head = `<div style="font-weight:600;margin-bottom:4px">${xLabel.split(" (")[0]}: ${xText}</div>`;
+        const body = rows
+          .slice()
+          .sort((a,b) => (b.value[1] ?? -Infinity) - (a.value[1] ?? -Infinity))
+          .map(p => `<div style="display:flex;gap:10px;justify-content:space-between;align-items:baseline"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${p.color};margin-right:6px"></span>${p.seriesName}</span><span style="font-variant-numeric:tabular-nums">${options.scientific ? Number(p.value[1]).toExponential(2) : Number(p.value[1]).toPrecision(5)}</span></div>`)
+          .join("");
+        return head + body;
+      },
+    },
+    legend: { show: false },
+    xAxis: {
+      type: "value", name: options.compact ? "" : xLabel, nameLocation: "middle", nameGap: 26,
+      nameTextStyle: { color: theme.muted, fontSize: 11 },
+      axisLine: { lineStyle: { color: theme.tick } },
+      axisTick: { lineStyle: { color: theme.tick } },
+      axisLabel: { color: theme.muted, fontSize: 10, formatter: v => options.progressAxis ? `${v}%` : (options.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
+      splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+      scale: true,
+    },
+    yAxis: {
+      type: options.logY ? "log" : "value", name: options.compact ? "" : label, nameLocation: "middle", nameGap: 34,
+      nameTextStyle: { color: theme.muted, fontSize: 11 },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: theme.muted, fontSize: 10, formatter: options.scientific ? (v => Number(v).toExponential(1)) : undefined },
+      splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+      ...(yMin != null && yMax != null ? { min: yMin, max: yMax } : {}),
+      scale: true,
+    },
+    series,
+  }, { notMerge: true, lazyUpdate: true });
+
+  const resize = () => chart.resize();
+  const ro = new ResizeObserver(() => chart.resize());
+  ro.observe(chartEl);
+  chart.__agptResize = resize;
+  chart.__agptObserver = ro;
+  return chart;
 }

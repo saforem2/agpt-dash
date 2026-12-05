@@ -144,6 +144,41 @@ class CacheManagerTest(unittest.TestCase):
         self.assertEqual(snapshot["cache_status"], "stale")
         self.assertEqual(snapshot["stale_reason"], "backbone refresh in progress")
 
+    def test_sanitizes_non_finite_floats_from_upstream_payload(self):
+        nan = float("nan")
+        inf = float("inf")
+
+        def fetcher(*args):
+            return ({
+                "chains": {
+                    "run": {
+                        "series": {"loss": [[1, 2.5], [2, nan], [3, inf], [4, -inf]]},
+                        "live_tip": {"step": 4, "loss": nan},
+                    }
+                }
+            }, None, None)
+
+        manager = self.manager(fetcher)
+        self.assertTrue(manager.refresh())
+        snapshot = manager.snapshot()
+        loss = snapshot["chains"]["run"]["series"]["loss"]
+        self.assertEqual(loss, [[1, 2.5], [2, None], [3, None], [4, None]])
+        self.assertIsNone(snapshot["chains"]["run"]["live_tip"]["loss"])
+        # Cache on disk must be strict-JSON safe too.
+        raw = self.cache_file.read_text()
+        self.assertNotIn("NaN", raw)
+        self.assertNotIn("Infinity", raw)
+
+    def test_loads_cache_with_non_finite_literals_from_legacy_upstream(self):
+        self.cache_file.write_text('{"chains": {"run": {"series": {"loss": [[1, NaN]]}}}, '
+                                    '"cached_at": 950, "cache_revision": 3}')
+        manager = self.manager(lambda *args: (_ for _ in ()).throw(OSError("offline")))
+        snapshot = manager.snapshot()
+        self.assertEqual(snapshot["chains"]["run"]["series"]["loss"], [[1, None]])
+        self.assertEqual(snapshot["cache_revision"], 3)
+        body = json.dumps(snapshot, allow_nan=False)
+        self.assertNotIn("NaN", body)
+
     def test_status_is_lightweight_and_revision_changes_after_refresh(self):
         manager = self.manager(lambda *args: ({"chains": {"run": {}}, "built_age": 4}, None, None))
         before = manager.status()

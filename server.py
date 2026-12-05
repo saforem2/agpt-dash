@@ -34,6 +34,28 @@ def finite_number(value, fallback=None):
     return value if math.isfinite(value) else fallback
 
 
+def sanitize_json(value):
+    """Recursively replace non-finite floats (NaN/Inf) with None.
+
+    Browsers cannot JSON.parse literal ``NaN``/``Infinity``; a single bad point
+    in an Aurora backbone payload otherwise blinds the whole dashboard.
+    """
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: sanitize_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [sanitize_json(item) for item in value]
+    return value
+
+
+def _loads_tolerant(text):
+    # Upstream historically emitted bare NaN/Infinity, which are invalid JSON
+    # but accepted by Python's json.loads. Parse then strip non-finite floats.
+    return sanitize_json(json.loads(text))
+
 def fetch_upstream(upstream, etag=None, last_modified=None):
     headers = {"Accept": "application/json"}
     if etag:
@@ -43,7 +65,7 @@ def fetch_upstream(upstream, etag=None, last_modified=None):
     request = urllib.request.Request(upstream, headers=headers)
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            data = json.loads(response.read().decode("utf-8"))
+            data = _loads_tolerant(response.read().decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError("upstream payload must be a JSON object")
             return data, response.headers.get("ETag"), response.headers.get("Last-Modified")
@@ -81,7 +103,7 @@ class CacheManager:
 
     def _load(self):
         try:
-            payload = json.loads(self.cache_file.read_text())
+            payload = sanitize_json(json.loads(self.cache_file.read_text()))
             if (not isinstance(payload, dict)
                     or not isinstance(payload.get("chains"), dict)
                     or not payload["chains"]):
@@ -109,7 +131,7 @@ class CacheManager:
         fd, temp_name = tempfile.mkstemp(prefix="cache.", suffix=".json", dir=self.cache_file.parent)
         try:
             with os.fdopen(fd, "w") as stream:
-                json.dump(payload, stream, separators=(",", ":"))
+                json.dump(sanitize_json(payload), stream, separators=(",", ":"), allow_nan=False)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp_name, self.cache_file)
@@ -129,8 +151,9 @@ class CacheManager:
                 self._last_attempt_at = self.clock()
                 etag, last_modified = self._etag, self._last_modified
             try:
-                data, etag, last_modified = self.fetcher(self.upstream, etag, last_modified)
-                if not isinstance(data.get("chains"), dict) or not data["chains"]:
+                fetched, etag, last_modified = self.fetcher(self.upstream, etag, last_modified)
+                data = sanitize_json(fetched) if isinstance(fetched, dict) else fetched
+                if not isinstance(data, dict) or not isinstance(data.get("chains"), dict) or not data["chains"]:
                     raise ValueError("upstream payload contains no chains")
                 now = self.clock()
                 payload = dict(data)
@@ -272,7 +295,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def _json(self, payload, status=200):
-        body = json.dumps(payload).encode()
+        body = json.dumps(sanitize_json(payload), allow_nan=False, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Cache-Control", "no-store")

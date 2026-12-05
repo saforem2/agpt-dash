@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agpt-dash — RL dashboard</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><text y=%2226%22 font-size=%2228%22>◇</text></svg>">
-<link rel="stylesheet" href="/css/style.css">
-<link rel="stylesheet" href="/webassets/uPlot.min.css">
+<link rel="stylesheet" href="/webassets/gridstack.min.css?v=10.3.1">
+<link rel="stylesheet" href="/css/style.css?v=5">
 </head>
 <body>
 <header class="nav">
@@ -60,7 +60,7 @@
           </div>
         </div>
         <div id="focus-chart"></div>
-        <div class="chain-legend" id="legend" aria-label="toggle chart chains"></div>
+        <div class="run-groups" id="legend" role="group" aria-label="toggle chart runs, grouped by model"></div>
       </div>
     </div>
 
@@ -93,6 +93,7 @@
           <button type="button" data-run-filter="all">all</button>
           <button type="button" data-run-filter="live">live only</button>
           <button type="button" data-run-filter="none">none</button>
+          <button type="button" id="reset-layout">reset layout</button>
         </div>
       </div>
       <div class="chart-controls metrics-chart-controls">
@@ -107,11 +108,11 @@
         <label><span>nodes</span><select id="run-nodes"><option value="">all sizes</option></select></label>
         <label><span>status</span><select id="run-status"><option value="">all statuses</option><option value="live">live</option><option value="idle">idle</option></select></label>
       </div>
-      <div class="chain-legend metrics-run-filter" id="metrics-run-filter" aria-label="toggle runs on metric charts"></div>
+      <div class="run-groups metrics-run-filter" id="metrics-run-filter" role="group" aria-label="toggle runs on metric charts, grouped by model"></div>
     </div>
-    <div class="metrics-grid-wrap" id="metrics-grid"></div>
+    <div class="grid-stack metrics-grid" id="metrics-grid" aria-label="metric charts, drag to rearrange"></div>
     <h2 class="section-heading" id="eval-heading">evaluation benchmarks vs training step</h2>
-    <div class="metrics-grid-wrap" id="eval-grid"></div>
+    <div class="grid-stack metrics-grid" id="eval-grid" aria-label="evaluation charts, drag to rearrange"></div>
   </section>
 
   <!-- ABOUT -->
@@ -128,7 +129,7 @@
         <dt>Stale</dt><dd id="stale-info">—</dd>
         <dt>Live tip</dt><dd id="live-tip">—</dd>
       </dl>
-      <p class="foot-note">Built with uPlot charts, split modules (format.js, charts.js), and responsive CSS grid.</p>
+      <p class="foot-note">Built with ECharts + GridStack (vendored), split modules (format.js, charts.js). Layout persists in your browser.</p>
     </div>
   </section>
 </main>
@@ -151,9 +152,10 @@
   </div>
 </footer>
 
-<script src="/webassets/uPlot.iife.min.js"></script>
+<script src="/webassets/echarts.min.js"></script>
+<script src="/webassets/gridstack-all.min.js"></script>
 <script src="/js/format.js"></script>
-<script src="/js/charts.js"></script>
-<script src="/js/app.js"></script>
+<script src="/js/charts.js?v=5"></script>
+<script src="/js/app.js?v=6"></script>
 </body>
 </html>
