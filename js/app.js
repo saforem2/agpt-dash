@@ -30,6 +30,25 @@
     return logAge!=null&&logAge<=window;
   };
   const chainOrder=()=>groupedChains().flatMap(([,keys])=>keys);
+  // Fingerprint the chain payload so an unchanged backbone does not trigger a full DOM rebuild.
+  const hashString=(str)=>{let h=2166136261>>>0;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}return (h>>>0).toString(16);};
+  const payloadFingerprint=payload=>{
+    if(!payload||!payload.chains)return "";
+    const parts=[];
+    for(const key of Object.keys(payload.chains).sort()){
+      const c=payload.chains[key]||{};
+      const loss=c.series?.loss||c.curve||[];
+      const tail=loss.length?loss[loss.length-1]:[null,null];
+      const evals=c.evals||{};
+      const evalKeys=Object.keys(evals.history||{}).sort().join(",");
+      const evalSteps=Object.values(evals.history||{}).map(v=>v.length).join(",");
+      // Exclude volatile age fields: the server ticks them every poll, which would defeat the fingerprint.
+      // Include the sim step and a quantised loss bucket so real progress still invalidates.
+      const liveLoss = c.live_tip?.loss == null ? "" : Number(c.live_tip.loss).toFixed(4);
+      parts.push([key,c.live_tip?.step??"",liveLoss,c.queue_state??"",c.latest_step??"",loss.length,tail[0],tail[1]==null?"":Number(tail[1]).toFixed(6),evalKeys,evalSteps,evals.step??""].join(":"));
+    }
+    return hashString(parts.join("|"));
+  };
   // Sort key that matches how we explain the fleet: model family first (numeric
   // by size), then node count desc, then live first, then name. Experiments
   // (kind!=="canonical") sort after canonical chains within the same family.
@@ -144,6 +163,7 @@
   function makeRunButton(key){
     const chain=data.chains[key],button=document.createElement("button");
     button.type="button";button.className="run-item"+(hidden.has(key)?" off":"");
+    button.dataset.key=key;
     button.setAttribute("aria-pressed",String(!hidden.has(key)));
     button.title=`${hidden.has(key)?"Show":"Hide"} ${chain.label||key} (alt/⌘-click to solo)`;
     button.innerHTML=`<span class="dot" style="background:${colorFor(key)}"></span><span class="name">${escapeHtml(chain.label||key)}</span>${isLive(chain)?'<span class="live-mark">live</span>':""}<span class="run-age">${escapeHtml(runAge(chain))}</span>`;
@@ -152,8 +172,35 @@
     button.ondblclick=event=>{event.preventDefault();toggle(true);};
     return button;
   }
+  function updateRunButtonStates(el){
+    for(const btn of el.querySelectorAll("button.run-item")){
+      const key=btn.dataset.key; if(key==null) continue;
+      const off=hidden.has(key);
+      btn.classList.toggle("off", off);
+      btn.setAttribute("aria-pressed", String(!off));
+      const chain=data.chains[key];
+      const age=btn.querySelector(".run-age");
+      if(age&&chain) age.textContent=runAge(chain);
+      const live=btn.querySelector(".live-mark");
+      const shouldLive=chain?isLive(chain):false;
+      if(shouldLive&&!live){const span=document.createElement("span");span.className="live-mark";span.textContent="live";btn.insertBefore(span,age);} else if(!shouldLive&&live){live.remove();}
+    }
+    for(const head of el.querySelectorAll(".run-group-head")){
+      const group=head.closest(".run-group"); if(!group)continue;
+      const gk=group.dataset.group; const collapsed=collapsedGroups.has(gk);
+      group.classList.toggle("collapsed",collapsed);
+      head.setAttribute("aria-expanded",String(!collapsed));
+      const action=head.querySelector(".run-group-action"); if(action)action.textContent=collapsed?"expand":"collapse";
+    }
+  }
   function renderRunButtons(el){
-    if(!el)return;el.innerHTML="";
+    if(!el)return;
+    // Cheap path: if the desired HTML signature matches current DOM, refresh only pressed/age text.
+    // Rebuilding every refresh recreates buttons and breaks focus/hover.
+    const signature=JSON.stringify({hidden:[...hidden].sort(),collapsed:[...collapsedGroups].sort(),filter:el.id==="metrics-run-filter"?filteredKeys():null,live:chainOrder().filter(k=>isLive(data.chains[k]))});
+    if(el.dataset.sig===signature){updateRunButtonStates(el);return;}
+    el.dataset.sig=signature;
+    el.innerHTML="";
     const filtering=el.id==="metrics-run-filter";
     const allowed=filtering?new Set(filteredKeys()):null;
     const groups=groupedChains().map(([gk,keys])=>[gk, keys.filter(k=>!allowed||allowed.has(k))]).filter(([,keys])=>keys.length);
@@ -252,7 +299,6 @@
       const evalGridEl=$id("eval-grid");
       if(evalGrid){try{evalGrid.destroy(false);}catch{}evalGrid=null;}
       evalGridEl.innerHTML="";
-      evalGrid=initGrid(evalGridEl,"eval");
       for(const task of ordered){
         const card=makeChartCard(evalGridEl,task,`eval:${task}`,"eval");
         evalCharts.set(task,createSeriesChart(card.plot,task,[],chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2})));
@@ -270,7 +316,7 @@
   function resizeAllCharts(){for(const c of metricCharts.values())c.resize();for(const c of evalCharts.values())c.resize();if(focusChart)focusChart.resize();}
   function renderCharts(){renderFocus();if(location.hash==="#metrics")renderMetrics();}
   function renderMeta(){const count=Object.keys(data.chains||{}).length;$id("meta-row").innerHTML=`<span>runs: <strong>${count}</strong></span><span>updated: <strong>${relativeAge(cacheAge())}</strong></span><span>source: <strong>${data.stale?"local cache":"Aurora"}</strong></span>`;$id("upstream-src").textContent=data.cached_from||"—";$id("cache-time").textContent=dateTime(data.cached_at);if($id("attempt-time"))$id("attempt-time").textContent=dateTime(data.last_attempt_at);if($id("refresh-cadence"))$id("refresh-cadence").textContent=data.refresh_interval_seconds?`${data.refresh_interval_seconds}s`:"—";$id("stale-info").textContent=data.stale?`yes${data.stale_reason?` — ${data.stale_reason}`:""}`:"no";$id("live-tip").textContent=Object.values(data.chains||{}).map(chainStep).filter(v=>v!=null).map(v=>v.toLocaleString()).join(", ")||"—";}
-  function renderAll(){if(urlRuns){hidden=new Set(chainOrder().filter(key=>!urlRuns.has(key)));urlRuns=null;saveHidden();}populateFilters();renderSummary();renderTabs();renderLegend();renderBoard();renderEvalTable();renderCharts();renderMeta();setStatus();}
+  function renderAll(){if(urlRuns){hidden=new Set(chainOrder().filter(key=>!urlRuns.has(key)));urlRuns=null;saveHidden();}renderedFingerprint=payloadFingerprint(data);populateFilters();renderSummary();renderTabs();renderLegend();renderBoard();renderEvalTable();renderCharts();renderMeta();setStatus();}
 
   addEventListener('agpt:show-all-runs',()=>{hidden.clear();saveHidden();syncUrl();renderLegend();renderCharts();});
   window.openModal=key=>{const chain=data.chains?.[key],title=$id("modal-title"),body=$id("modal-body");if(chain){title.textContent=chain.label||key;body.innerHTML=`<div class="about-dl"><dt>step</dt><dd>${chainStep(chain)?.toLocaleString()||"—"}</dd><dt>loss</dt><dd>${chainLoss(chain)?.toFixed(4)||"—"}</dd><dt>model</dt><dd>${escapeHtml(chain.model)}</dd><dt>nodes</dt><dd>${escapeHtml(chain.num_nodes)}</dd><dt>target</dt><dd>${chain.pct_target==null?"—":Number(chain.pct_target).toFixed(1)+"%"}</dd></div>`;}else if(key==="upstream"){title.textContent="upstream source";body.textContent=data.cached_from||"—";}else{title.textContent="metrics";body.textContent="Training and evaluation series from the latest locally cached Aurora snapshot.";}$id("modal").classList.add("active");};
@@ -296,7 +342,8 @@
   function exportSvg(){if(!focusItems.length)return;const width=1200,height=650,pad=70,xs=focusItems.flatMap(item=>item.data.map(p=>p[0])),ys=focusItems.flatMap(item=>item.data.map(p=>p[1])).filter(v=>v>0||!$id("log-y").checked),xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys),xp=x=>pad+(x-xmin)/(xmax-xmin)*(width-2*pad),yp=y=>height-pad-(($id("log-y").checked?Math.log(y)-Math.log(ymin):y-ymin)/($id("log-y").checked?Math.log(ymax)-Math.log(ymin):ymax-ymin))*(height-2*pad);const paths=focusItems.map(item=>`<path d="${item.data.filter(p=>!$id("log-y").checked||p[1]>0).map((p,i)=>`${i?'L':'M'}${xp(p[0]).toFixed(1)},${yp(p[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2"/>`).join("");const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="100%" height="100%" fill="${chartDark()?'#171a1f':'#fff'}"/><text x="${width/2}" y="35" text-anchor="middle" fill="${chartDark()?'#e8e6e3':'#1a1b1f'}" font-family="monospace" font-size="20">${escapeHtml(focusLabel)}</text>${paths}</svg>`;download(new Blob([svg],{type:"image/svg+xml"}),`agpt-${metric}.svg`);}
   document.querySelectorAll("[data-export]").forEach(button=>button.onclick=()=>({csv:exportCsv,png:exportPng,svg:exportSvg}[button.dataset.export])());
 
-  async function load(){if(loading)return;loading=true;try{const url=data.chains?"/api/status":"/api/backbone",response=await fetch(url,{cache:"no-store"});if(!response.ok)throw new Error(`HTTP ${response.status}`);const incoming=await response.json();if(!data.chains||incoming.cache_revision!==renderedRevision){const full=data.chains?await fetch("/api/backbone",{cache:"no-store"}):null;if(full&&!full.ok)throw new Error(`HTTP ${full.status}`);data=full?await full.json():incoming;renderedRevision=data.cache_revision;renderAll();}else{Object.assign(data,incoming);renderSummary();renderMeta();setStatus();}}catch(error){$id("status-pill").textContent="server unavailable";$id("status-pill").className="pill stale";console.error(error);}finally{loading=false;}}
+  let renderedFingerprint=null;
+  async function load(){if(loading)return;loading=true;try{const url=data.chains?"/api/status":"/api/backbone",response=await fetch(url,{cache:"no-store"});if(!response.ok)throw new Error(`HTTP ${response.status}`);const incoming=await response.json();if(!data.chains||incoming.cache_revision!==renderedRevision){const full=data.chains?await fetch("/api/backbone",{cache:"no-store"}):null;if(full&&!full.ok)throw new Error(`HTTP ${full.status}`);const next=full?await full.json():incoming;const fp=payloadFingerprint(next);renderedRevision=next.cache_revision;const changed=fp!==renderedFingerprint;data=next;if(changed){renderedFingerprint=fp;renderAll();}else{renderSummary();renderMeta();setStatus();renderLegend();}}else{Object.assign(data,incoming);renderSummary();renderMeta();setStatus();renderLegend();}}catch(error){$id("status-pill").textContent="server unavailable";$id("status-pill").className="pill stale";console.error(error);}finally{loading=false;}}
   $id("refresh-button").onclick=async function(){this.disabled=true;this.textContent="↻ refreshing…";try{await fetch("/api/refresh",{method:"POST"});setTimeout(load,700);}finally{setTimeout(()=>{this.disabled=false;this.innerHTML='<span aria-hidden="true">↻</span><span class="refresh-label"> refresh</span>';},1200);}};
   addEventListener("hashchange",()=>switchView(location.hash.slice(1),false));addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(resizeAllCharts,120);});document.addEventListener("visibilitychange",()=>{if(!document.hidden)load();});switchView(location.hash.slice(1)||"overview",false);load();setInterval(()=>{if(!document.hidden)load();},10000);
 })();

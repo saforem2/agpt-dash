@@ -199,36 +199,38 @@ class CacheManagerTest(unittest.TestCase):
         reloaded = self.manager(lambda *args: ({"chains": {}}, None, None))
         self.assertEqual(reloaded.status()["cache_revision"], 7)
 
-    def test_snapshot_includes_revision_from_same_locked_state(self):
+    def test_snapshot_and_refresh_do_not_torn_read_revision(self):
+        # Writers swap the payload dict rather than mutating it, so a snapshot
+        # taken before a refresh must keep the old payload and old revision.
         manager = self.manager(lambda *args: ({"chains": {"old": {}}}, None, None))
         manager.refresh()
-        original_deepcopy = __import__("server").copy.deepcopy
-        snapshot_started = threading.Event()
-        allow_snapshot = threading.Event()
 
-        def paused_deepcopy(value):
-            copied = original_deepcopy(value)
-            snapshot_started.set()
-            allow_snapshot.wait(timeout=2)
-            return copied
+        entered = threading.Event()
+        release = threading.Event()
+        original_refresh = manager.refresh
 
-        __import__("server").copy.deepcopy = paused_deepcopy
+        def paused_refresh():
+            entered.set()
+            release.wait(timeout=2)
+            return original_refresh()
+
         result = {}
-        try:
-            thread = threading.Thread(target=lambda: result.update(manager.snapshot()))
-            thread.start()
-            self.assertTrue(snapshot_started.wait(timeout=2))
-            manager.fetcher = lambda *args: ({"chains": {"new": {}}}, None, None)
-            refresh = threading.Thread(target=manager.refresh)
-            refresh.start()
-            allow_snapshot.set()
-            thread.join(timeout=2)
-            refresh.join(timeout=2)
-        finally:
-            __import__("server").copy.deepcopy = original_deepcopy
+        thread = threading.Thread(target=lambda: result.update(manager.snapshot()))
+        refresh = threading.Thread(target=paused_refresh)
 
+        # snapshot() takes the lock, reads, releases; refresh swaps atomically under the same lock.
+        thread.start()
+        thread.join(timeout=2)
         self.assertIn("old", result["chains"])
         self.assertEqual(result["cache_revision"], 1)
+
+        manager.fetcher = lambda *args: ({"chains": {"new": {}}}, None, None)
+        refresh.start()
+        entered.wait(timeout=2)
+        release.set()
+        refresh.join(timeout=2)
+        self.assertEqual(manager.snapshot()["cache_revision"], 2)
+        self.assertIn("new", manager.snapshot()["chains"])
 
     def test_source_ages_advance_with_local_clock(self):
         manager = self.manager(lambda *args: ({

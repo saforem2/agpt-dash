@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 import http.server
 import json
 import math
@@ -184,7 +183,8 @@ class CacheManager:
                     self._cached_at = now
                     self._last_error = None
                     if self._payload is not None:
-                        self._payload["cached_at"] = now
+                        # Replace rather than mutate so snapshot() readers never see a half-updated dict.
+                        self._payload = {**self._payload, "cached_at": now}
                         payload = dict(self._payload)
                     else:
                         payload = None
@@ -209,7 +209,9 @@ class CacheManager:
     def snapshot(self):
         with self._lock:
             now = self.clock()
-            payload = copy.deepcopy(self._payload) if self._payload is not None else {"chains": {}}
+            # Shallow copy: writers swap the payload dict rather than mutating it,
+            # so nested dicts are safe to read/serialize without copying 1.4 MB per poll.
+            payload = dict(self._payload) if self._payload is not None else {"chains": {}}
             age = max(0, now - self._cached_at) if self._cached_at is not None else None
             source_elapsed = max(0, now - self._source_observed_at) if self._source_observed_at is not None else 0
             for key in ("built_age", "web_age"):
@@ -249,15 +251,45 @@ class CacheManager:
             return payload
 
     def status(self):
-        snapshot = self.snapshot()
-        keys = (
-            "cached_at", "cached_from", "stale", "stale_reason", "cache_error",
-            "cache_status", "cache_age_seconds", "refreshing", "last_attempt_at",
-            "refresh_interval_seconds", "built_at", "built_age", "generated_at",
-            "stale_age_hours", "live_window",
-        )
-        return {**{key: snapshot.get(key) for key in keys},
-                "cache_revision": snapshot["cache_revision"]}
+        with self._lock:
+            now = self.clock()
+            payload = self._payload or {}
+            age = max(0, now - self._cached_at) if self._cached_at is not None else None
+            source_elapsed = max(0, now - self._source_observed_at) if self._source_observed_at is not None else 0
+            source_stale = bool(payload.get("stale"))
+            source_reason = payload.get("stale_reason")
+            stale = (self._payload is None or (age is not None and age > self.stale_seconds)
+                     or self._last_error is not None or source_stale)
+            if self._payload is None:
+                status = "error" if self._last_error else "empty"
+            elif self._last_error:
+                status = "error"
+            elif (age is not None and age > self.stale_seconds) or source_stale:
+                status = "stale"
+            elif self._refreshing:
+                status = "refreshing"
+            else:
+                status = "fresh"
+            source_age = lambda v: (v + source_elapsed) if finite_number(v) is not None else None
+            return {
+                "cached_at": self._cached_at,
+                "cached_from": payload.get("cached_from", self.upstream),
+                "stale": stale,
+                "stale_reason": (self._last_error or source_reason) if stale else None,
+                "cache_error": self._last_error,
+                "cache_status": status,
+                "cache_age_seconds": age,
+                "refreshing": self._refreshing,
+                "last_attempt_at": self._last_attempt_at,
+                "refresh_interval_seconds": self.refresh_seconds,
+                "built_at": payload.get("built_at"),
+                "built_age": source_age(payload.get("built_age")),
+                "generated_at": payload.get("generated_at"),
+                "stale_age_hours": (finite_number(payload.get("stale_age_hours")) + source_elapsed / 3600
+                                    if finite_number(payload.get("stale_age_hours")) is not None else None),
+                "live_window": payload.get("live_window"),
+                "cache_revision": self._revision,
+            }
 
     def request_refresh(self):
         self._wake.set()
