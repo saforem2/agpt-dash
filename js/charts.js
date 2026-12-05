@@ -22,6 +22,20 @@ const chartTheme = () => ({
   accentInk: cssVar("--accent-ink", chartDark() ? "#1c1c1c" : "#ffffff"),
 });
 
+function rollingMedian(points, window=25){
+  if(!Array.isArray(points) || points.length <= 3) return points;
+  const half = Math.floor(window/2), out = new Array(points.length);
+  // two-heap median is overkill; small arrays + sliding window is fine
+  for(let i=0;i<points.length;i++){
+    const lo = Math.max(0, i-half), hi = Math.min(points.length, i+half+1);
+    const vals = [];
+    for(let j=lo;j<hi;j++){ const v = points[j][1]; if(Number.isFinite(v)) vals.push(v); }
+    vals.sort((a,b)=>a-b);
+    out[i] = [points[i][0], vals.length ? vals[vals.length>>1] : null];
+  }
+  return out;
+}
+
 function percentileRange(columns){
   const values = columns.flatMap(column=>column.filter(value=>value != null && Number.isFinite(value))).sort((a,b)=>a-b);
   if(values.length < 20) return null;
@@ -70,7 +84,10 @@ function createSeriesChart(el, label, items, options={}){
   };
   const update = (nextItems, nextOptions) => {
     const opts = nextOptions || options;
-    const prepared = (nextItems || []).filter(item => Array.isArray(item.data) && item.data.length > 1);
+    const smooth = !!opts.smooth;
+    const prepared = (nextItems || [])
+      .filter(item => Array.isArray(item.data) && item.data.length > 1)
+      .map(item => smooth ? { ...item, data: rollingMedian(item.data) } : item);
     if (!prepared.length) {
       host.style.visibility = "hidden";
       empty.hidden = false;
@@ -106,7 +123,7 @@ function createSeriesChart(el, label, items, options={}){
     }));
     const option = {
       animation: false,
-      grid: { left: 44, right: 12, top: opts.title === false ? 4 : 24, bottom: 46, containLabel: true },
+      grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: 46, containLabel: true },
       title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
       tooltip: {
         trigger: "axis",
@@ -126,6 +143,19 @@ function createSeriesChart(el, label, items, options={}){
           return head + body;
         },
       },
+      toolbox: {
+        right: 2,
+        top: -2,
+        itemSize: 14,
+        itemGap: 6,
+        iconStyle: { borderColor: theme.muted, borderWidth: 1.2 },
+        emphasis: { iconStyle: { borderColor: theme.accent } },
+        feature: {
+          // Rectangle zoom: click the icon, drag a box, both axes zoom to it. Click again to exit.
+          dataZoom: { yAxisIndex: 'all', title: { zoom: 'Box zoom (drag a rectangle)', back: 'Zoom out' } },
+          restore: { title: '还原 (reset zoom & selection)' },
+        },
+      },
       legend: { show: false },
       xAxis: {
         type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
@@ -137,7 +167,7 @@ function createSeriesChart(el, label, items, options={}){
         scale: true,
       },
       yAxis: {
-        type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: 34,
+        type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: opts.compact ? 0 : 34,
         nameTextStyle: { color: theme.muted, fontSize: 11 },
         axisLine: { show: false },
         axisTick: { show: false },
@@ -147,8 +177,9 @@ function createSeriesChart(el, label, items, options={}){
         scale: true,
       },
       dataZoom: [
-        { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false },
-        { type: "slider", xAxisIndex: 0, height: 16, bottom: 4, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 9 }, brushSelect: true },
+        { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, zoomLock: false },
+        { type: "inside", yAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: false, moveOnMouseWheel: false },
+        { type: "slider", xAxisIndex: 0, height: 12, bottom: 2, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 9 }, brushSelect: true },
       ],
       series,
     };

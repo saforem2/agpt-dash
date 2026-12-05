@@ -52,6 +52,7 @@
             <label><input type="checkbox" id="progress-axis" data-chart-option="progress"> normalize progress</label>
             <label><input type="checkbox" id="log-y" data-chart-option="log"> log y</label>
             <label><input type="checkbox" id="clip-outliers" data-chart-option="clip"> clip outliers</label>
+            <label title="25-point rolling median: removes per-step checkpoint-restart ramps and logging noise"><input type="checkbox" id="smooth-series" data-chart-option="smooth" checked> smooth (rolling median)</label>
             <span class="export-actions" aria-label="export focus chart">
               <button type="button" data-export="png">PNG</button>
               <button type="button" data-export="svg">SVG</button>
@@ -103,6 +104,7 @@
         <label><input type="checkbox" data-chart-option="progress"> normalize progress</label>
         <label><input type="checkbox" data-chart-option="log"> log y</label>
         <label><input type="checkbox" data-chart-option="clip"> clip outliers</label>
+        <label title="25-point rolling median"><input type="checkbox" data-chart-option="smooth" checked> smooth (rolling median)</label>
       </div>
       <div class="run-filter-fields">
         <label><span>search</span><input type="search" id="run-search" placeholder="name or key"></label>
@@ -165,7 +167,7 @@
 <script src="/webassets/echarts.min.js"></script>
 <script src="/webassets/gridstack-all.min.js"></script>
 <script src="/js/format.js"></script>
-<script src="/js/charts.js?v=19"></script>
-<script src="/js/app.js?v=23"></script>
+<script src="/js/charts.js?v=28"></script>
+<script src="/js/app.js?v=24"></script>
 </body>
 </html>

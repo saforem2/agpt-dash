@@ -150,7 +150,8 @@
   $id("progress-axis").checked=params.get("x")==="progress";
   $id("log-y").checked=params.get("log")==="1";
   $id("clip-outliers").checked=params.get("clip")==="1";
-  function syncOptionControls(){for(const name of ["tokens","progress","log","clip"]){const source=document.querySelector(`[data-chart-option="${name}"]`);document.querySelectorAll(`[data-chart-option="${name}"]`).forEach(input=>input.checked=source.checked);}}
+  $id("smooth-series").checked=params.get("smooth")!=="0";
+  function syncOptionControls(){for(const name of ["tokens","progress","log","clip","smooth"]){const source=document.querySelector(`[data-chart-option="${name}"]`);document.querySelectorAll(`[data-chart-option="${name}"]`).forEach(input=>input.checked=source.checked);}}
   syncOptionControls();
   window.toggleTheme=()=>{const next=currentTheme()==="dark"?"light":"dark";localStorage.setItem("agpt-theme",next);applyTheme(next);renderCharts();renderLegend();};
   window.switchView=(name,updateHash=true)=>{if(!$id("view-"+name))name="overview";document.querySelectorAll(".tabs a").forEach(a=>a.classList.toggle("active",a.dataset.view===name));document.querySelectorAll(".view").forEach(section=>section.classList.toggle("active",section.id==="view-"+name));if(updateHash){const url=new URL(location.href);url.hash=name;history.replaceState(null,"",url);}if(name==="metrics"&&data.chains){renderMetrics();requestAnimationFrame(()=>resizeAllCharts());}};
@@ -160,7 +161,8 @@
   function syncUrl(){
     if(!data.chains)return;
     const url=new URL(location.href);
-    for(const k of ["metric","x","log","clip","runs"])url.searchParams.delete(k);
+    for(const k of ["metric","x","log","clip","runs","smooth"])url.searchParams.delete(k);
+    if(!$id("smooth-series").checked) url.searchParams.set("smooth","0");
     history.replaceState(null,"",url);
   }
 
@@ -192,7 +194,7 @@
   }
   function evalSeriesFor(chain,task){const series=chain.evals?.history?.[task];return series?.length?transformSeries(chain,series.slice()):null;}
   function chartItems(getter,itemMetric=focusLabel){return chainOrder().filter(key=>!hidden.has(key)).map(key=>{const chain=data.chains[key],st=chainStyle(key);return {key,chain,metricLabel:itemMetric,label:chain.label||key,data:getter(key,chain),color:seriesColor(key),dash:st.dash,symbol:st.symbol,live:isLive(chain)};}).filter(item=>item.data?.length);}
-  function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,tooltip:tooltipHtml,...extra};}
+  function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,smooth:$id("smooth-series").checked,tooltip:tooltipHtml,...extra};}
   function rawStep(item,x){const chain=item.chain,perStep=(chain.gbs||0)*(chain.seq_len||0),mode=axisMode();if(mode==="step")return Math.round(x);if(!perStep)return null;if(mode==="tokens")return Math.round((x*1e9-(chain.prior_tokens||0))/perStep);return chain.token_target?Math.round(x/100*chain.token_target/perStep):null;}
   function tooltipHtml(item,x,value){const chain=item.chain,step=rawStep(item,x),perStep=(chain.gbs||0)*(chain.seq_len||0),tokens=step==null||!perStep?null:((chain.prior_tokens||0)+step*perStep)/1e9;return `<strong style="color:${item.color}">${escapeHtml(item.label)}</strong><div class="chart-tooltip-row"><span>${axisMode()==="progress"?"progress":axisMode()==="tokens"?"tokens":"step"}</span><b>${axisMode()==="progress"?x.toFixed(1)+"%":axisMode()==="tokens"?x.toFixed(1)+"B":step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>${escapeHtml(item.metricLabel||focusLabel)}</span><b>${Number(value).toPrecision(5)}</b></div><div class="chart-tooltip-row"><span>step</span><b>${step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>tokens</span><b>${tokens==null?"—":tokens.toFixed(1)+"B"}</b></div><div class="chart-tooltip-row"><span>throughput</span><b>${finite(chain.live_tip?.tps??chain.wb_tps)?.toFixed(0)??"—"} tok/s/GPU</b></div><div class="chart-tooltip-row"><span>run updated</span><b>${runAge(chain)}</b></div>`;}
   function renderFocus(){focusLabel=METRICS.find(item=>item[0]===metric)?.[1]||metric;focusItems=chartItems((key,chain)=>seriesFor(key,chain),focusLabel);const opts=chartOptions({height:360,scientific:metric==="lr",title:`${focusLabel} · all chains`});if(!focusChart){focusChart=createSeriesChart($id("focus-chart"),focusLabel,focusItems,opts);}else focusChart.update(focusItems,opts);}
