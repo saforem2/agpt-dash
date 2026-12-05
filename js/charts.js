@@ -42,103 +42,119 @@ function scoreRange(columns){
 
 // ECharts wrapper. (el, label, items, options) -> chart instance or null.
 // items: [{ key, label, color, live, data: [[x, y], ...] }]
-function multiSeriesChart(el, label, items, options={}){
-  const prepared=(items||[]).filter(item=>Array.isArray(item.data)&&item.data.length>1);
-  el.innerHTML="";
-  if(!prepared.length){
-    const msg=(items||[]).length
-      ? `${items.length} run(s) selected, but none have data for this metric.`
-      : "No runs selected.";
-    el.innerHTML=`<div class="empty-state">${msg} <button type="button" class="link-button" data-show-all="1">Show all runs</button></div>`;
-    el.querySelector("[data-show-all]").onclick=()=>{window.dispatchEvent(new CustomEvent("agpt:show-all-runs"));};
-    return null;
-  }
-  if(typeof echarts === "undefined"){
-    el.innerHTML='<div class="empty-state">ECharts failed to load.</div>';
-    return null;
-  }
-  const theme = chartTheme();
-  const xLabel = options.progressAxis ? "run progress (%)" : options.tokensAxis ? "tokens seen (billions)" : "training step (cumulative)";
-  const allY = prepared.flatMap(item=>item.data.map(p=>p[1])).filter(v => v != null && (!options.logY || v > 0));
-  const clipped = options.clip ? percentileRange(prepared.map(item=>item.data.map(p=>p[1]))) : null;
-  const fixed = typeof options.range === "function" ? options.range(prepared.map(item=>item.data.map(p=>p[1]))) : options.range;
-  const yMin = fixed?.[0] ?? clipped?.[0];
-  const yMax = fixed?.[1] ?? clipped?.[1];
+// A chart slot owns a persistent ECharts instance and an empty-state overlay.
+// update() rebuilds the option in place instead of tearing down DOM/canvas.
+function createSeriesChart(el, label, items, options={}){
+  el.innerHTML = "";
+  const host = document.createElement("div");
+  host.className = "echart-host";
+  el.appendChild(host);
+  const empty = document.createElement("div");
+  empty.className = "empty-state";
+  empty.hidden = true;
+  el.appendChild(empty);
 
-  const chartEl = document.createElement("div");
-  chartEl.className = "echart-host";
-  chartEl.style.width = "100%";
-  chartEl.style.height = (options.height || 320) + "px";
-  el.appendChild(chartEl);
-  const chart = echarts.init(chartEl, null, {renderer: "canvas"});
-
-  const series = prepared.map(item => ({
-    name: item.label,
-    type: "line",
-    // Sparse series (eval history can be a handful of checkpoints) get visible symbols so the
-    // line doesn't read as continuous interpolation between measurements.
-    showSymbol: options.points ?? item.data.length <= 20,
-    symbolSize: options.points ? 6 : 5,
-    smooth: false,
-    connectNulls: true,
-    lineStyle: { width: item.live ? 2.4 : 1.6, color: item.color, opacity: item.live ? 1 : 0.75 },
-    itemStyle: { color: item.color },
-    emphasis: { focus: "series" },
-    data: item.data.map(([x, y]) => [x, (options.logY && !(y > 0)) ? null : y]),
-    z: item.live ? 5 : 3,
-  }));
-
-  chart.setOption({
-    animation: false,
-    grid: { left: 44, right: 12, top: options.title === false ? 8 : 28, bottom: 28, containLabel: true },
-    title: options.title === false ? undefined : { text: options.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
-    tooltip: {
-      trigger: "axis",
-      axisPointer: { type: "cross", lineStyle: { color: theme.tick } },
-      backgroundColor: cssVar("--card", theme.panel),
-      borderColor: theme.tick,
-      textStyle: { color: theme.fg, fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
-      formatter(params){
-        const rows = params.filter(p => p.value && p.value[1] != null);
-        if(!rows.length) return "";
-        const x = rows[0].value[0];
-        const xText = options.progressAxis ? `${Number(x).toFixed(1)}%` : options.tokensAxis ? `${Number(x).toFixed(1)}B` : Math.round(x).toLocaleString();
-        const head = `<div style="font-weight:600;margin-bottom:4px">${xLabel.split(" (")[0]}: ${xText}</div>`;
-        const body = rows
-          .slice()
-          .sort((a,b) => (b.value[1] ?? -Infinity) - (a.value[1] ?? -Infinity))
-          .map(p => `<div style="display:flex;gap:10px;justify-content:space-between;align-items:baseline"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${p.color};margin-right:6px"></span>${p.seriesName}</span><span style="font-variant-numeric:tabular-nums">${options.scientific ? Number(p.value[1]).toExponential(2) : Number(p.value[1]).toPrecision(5)}</span></div>`)
-          .join("");
-        return head + body;
+  let chart = null;
+  let ro = null;
+  const ensureChart = () => {
+    if (chart || typeof echarts === "undefined") return chart;
+    chart = echarts.init(host, null, { renderer: "canvas" });
+    ro = new ResizeObserver(() => { try { chart && chart.resize(); } catch {} });
+    ro.observe(host);
+    return chart;
+  };
+  const dispose = () => {
+    if (ro) { try { ro.disconnect(); } catch {} ro = null; }
+    if (chart) { try { chart.dispose(); } catch {} chart = null; }
+  };
+  const update = (nextItems, nextOptions) => {
+    const opts = nextOptions || options;
+    const prepared = (nextItems || []).filter(item => Array.isArray(item.data) && item.data.length > 1);
+    if (!prepared.length) {
+      host.style.visibility = "hidden";
+      empty.hidden = false;
+      const total = (nextItems || []).length;
+      empty.innerHTML = `${total ? `${total} run(s) selected, but none have data for this metric.` : "No runs selected."} <button type="button" class="link-button" data-show-all="1">Show all runs</button>`;
+      empty.querySelector("[data-show-all]").onclick = () => window.dispatchEvent(new CustomEvent("agpt:show-all-runs"));
+      // keep the (hidden) chart in sync so a later update with data is cheap
+      if (chart) chart.clear();
+      return null;
+    }
+    empty.hidden = true;
+    host.style.visibility = "visible";
+    const theme = chartTheme();
+    const xLabel = opts.progressAxis ? "run progress (%)" : opts.tokensAxis ? "tokens seen (billions)" : "training step (cumulative)";
+    const clipped = opts.clip ? percentileRange(prepared.map(item => item.data.map(p => p[1]))) : null;
+    const fixed = typeof opts.range === "function" ? opts.range(prepared.map(item => item.data.map(p => p[1]))) : opts.range;
+    const yMin = fixed?.[0] ?? clipped?.[0];
+    const yMax = fixed?.[1] ?? clipped?.[1];
+    const series = prepared.map(item => ({
+      name: item.label,
+      type: "line",
+      showSymbol: opts.points ?? item.data.length <= 20,
+      symbolSize: opts.points ? 6 : 5,
+      smooth: false,
+      connectNulls: true,
+      lineStyle: { width: item.live ? 2.4 : 1.6, color: item.color, opacity: item.live ? 1 : 0.75 },
+      itemStyle: { color: item.color },
+      emphasis: { focus: "series" },
+      data: item.data.map(([x, y]) => [x, (opts.logY && !(y > 0)) ? null : y]),
+      z: item.live ? 5 : 3,
+    }));
+    const option = {
+      animation: false,
+      grid: { left: 44, right: 12, top: opts.title === false ? 8 : 28, bottom: 28, containLabel: true },
+      title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "cross", lineStyle: { color: theme.tick } },
+        backgroundColor: cssVar("--card", theme.panel),
+        borderColor: theme.tick,
+        textStyle: { color: theme.fg, fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+        formatter(params){
+          const rows = params.filter(p => p.value && p.value[1] != null);
+          if (!rows.length) return "";
+          const x = rows[0].value[0];
+          const xText = opts.progressAxis ? `${Number(x).toFixed(1)}%` : opts.tokensAxis ? `${Number(x).toFixed(1)}B` : Math.round(x).toLocaleString();
+          const head = `<div style="font-weight:600;margin-bottom:4px">${xLabel.split(" (")[0]}: ${xText}</div>`;
+          const body = rows.slice().sort((a,b) => (b.value[1] ?? -Infinity) - (a.value[1] ?? -Infinity))
+            .map(p => `<div style="display:flex;gap:10px;justify-content:space-between;align-items:baseline"><span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${p.color};margin-right:6px"></span>${p.seriesName}</span><span style="font-variant-numeric:tabular-nums">${opts.scientific ? Number(p.value[1]).toExponential(2) : Number(p.value[1]).toPrecision(5)}</span></div>`)
+            .join("");
+          return head + body;
+        },
       },
-    },
-    legend: { show: false },
-    xAxis: {
-      type: "value", name: options.compact ? "" : xLabel, nameLocation: "middle", nameGap: 26,
-      nameTextStyle: { color: theme.muted, fontSize: 11 },
-      axisLine: { lineStyle: { color: theme.tick } },
-      axisTick: { lineStyle: { color: theme.tick } },
-      axisLabel: { color: theme.muted, fontSize: 10, formatter: v => options.progressAxis ? `${v}%` : (options.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
-      splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
-      scale: true,
-    },
-    yAxis: {
-      type: options.logY ? "log" : "value", name: options.compact ? "" : label, nameLocation: "middle", nameGap: 34,
-      nameTextStyle: { color: theme.muted, fontSize: 11 },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      axisLabel: { color: theme.muted, fontSize: 10, formatter: options.scientific ? (v => Number(v).toExponential(1)) : undefined },
-      splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
-      ...(yMin != null && yMax != null ? { min: yMin, max: yMax } : {}),
-      scale: true,
-    },
-    series,
-  }, { notMerge: true, lazyUpdate: true });
-
-  const resize = () => chart.resize();
-  const ro = new ResizeObserver(() => chart.resize());
-  ro.observe(chartEl);
-  chart.__agptResize = resize;
-  chart.__agptObserver = ro;
-  return chart;
+      legend: { show: false },
+      xAxis: {
+        type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 26,
+        nameTextStyle: { color: theme.muted, fontSize: 11 },
+        axisLine: { lineStyle: { color: theme.tick } },
+        axisTick: { lineStyle: { color: theme.tick } },
+        axisLabel: { color: theme.muted, fontSize: 10, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
+        splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+        scale: true,
+      },
+      yAxis: {
+        type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: 34,
+        nameTextStyle: { color: theme.muted, fontSize: 11 },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: theme.muted, fontSize: 10, formatter: opts.scientific ? (v => Number(v).toExponential(1)) : (opts.fractionDigits != null ? (v => Number(v).toFixed(opts.fractionDigits)) : undefined) },
+        splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+        ...(yMin != null && yMax != null ? { min: yMin, max: yMax } : {}),
+        scale: true,
+      },
+      series,
+    };
+    const c = ensureChart();
+    if (!c) { empty.hidden = false; empty.textContent = "ECharts failed to load."; host.style.visibility = "hidden"; return null; }
+    c.setOption(option, { notMerge: true, lazyUpdate: true });
+    return c;
+  };
+  const controller = {
+    update,
+    resize: () => { try { chart && chart.resize(); } catch {} },
+    dispose,
+  };
+  update(items, options);
+  return controller;
 }

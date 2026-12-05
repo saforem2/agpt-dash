@@ -166,7 +166,7 @@ h1{ font-size:22px; } h2{ font-size:15px; } h3{ font-size:13px; color:var(--mute
 .chart-drag:active{ cursor:grabbing; }
 .chart-expand{ appearance:none; border:0; background:transparent; color:var(--muted); cursor:pointer; font:14px/1 ui-monospace,SFMono-Regular,Menlo,monospace; padding:2px 4px; border-radius:4px; }
 .chart-expand:hover{ color:var(--accent); background:var(--control); }
-.echart-plot{ flex:1; min-height:120px; width:100%; }
+.echart-plot{ position:relative; flex:1 1 auto; min-height:140px; width:100%; }
 .echart-host{ width:100%; height:100%; }
 .grid-stack-placeholder>.placeholder-content{ background:var(--accent); opacity:.18; border-radius:8px; }
 .section-heading{ margin-top:20px; }
@@ -225,3 +225,6 @@ h1{ font-size:22px; } h2{ font-size:15px; } h3{ font-size:13px; color:var(--mute
 .link-button:hover{ border-color:var(--accent); color:var(--accent); }
 
 @media (max-width:700px){ .grid-stack{ } }
+
+.echart-plot .empty-state{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; padding:12px; }
+.empty-state[hidden]{ display:none !important; }
