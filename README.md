@@ -8,11 +8,11 @@ Independent RL training dashboard, separate repo from torchtitan.
 - Keeps serving the last-known-good snapshot if Aurora or the tunnel is unavailable
 - Multi-view overview, training metrics, evaluation benchmarks, and diagnostics
 - Selectable focus metrics, step/token axes, log scale, outlier clipping, and per-chain visibility
-- Operational chain board, latest evaluation score table, and maximizeable charts
+- Operational chain board, latest evaluation score table, resizable/rearrangeable metric and eval charts (drag the grip, corner-resize; layout persists per browser)
 - Lightweight status polling avoids re-downloading and redrawing unchanged telemetry
 - Persistent light/dark theme and responsive desktop/mobile layouts
 - Localhost-only bound (`127.0.0.1`) with no auth; override via `PD_WEB_ALLOW_PUBLIC` not applied here (set `AGPT_HOST` explicitly if needed)
-- Stdlib Python server with locally vendored uPlot charts
+- Stdlib Python server; charts via vendored ECharts (Apache-2.0), layout via vendored GridStack (MIT)
 
 Run:
 ```bash

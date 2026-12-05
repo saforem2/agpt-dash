@@ -40,8 +40,7 @@ function scoreRange(columns){
   return [Math.max(0,low),Math.min(1,high)];
 }
 
-// ECharts wrapper. Keeps the call shape used by app.js as close as possible to the
-// old uPlot wrapper: (el, label, items, options) -> chart instance or null.
+// ECharts wrapper. (el, label, items, options) -> chart instance or null.
 // items: [{ key, label, color, live, data: [[x, y], ...] }]
 function multiSeriesChart(el, label, items, options={}){
   const prepared=(items||[]).filter(item=>Array.isArray(item.data)&&item.data.length>1);
