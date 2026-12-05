@@ -1,2 +1,10 @@
 __pycache__/
 *.py[cod]
+
+# Local session exports / transcripts must never be published.
+agpt-dash-*.txt
+*-session-*.txt
+
+# Local caches and editor cruft
+cache.json
+node_modules/
