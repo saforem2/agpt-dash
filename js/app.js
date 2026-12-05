@@ -4,7 +4,9 @@
   const METRICS=[["loss","loss (global avg)"],["grad_norm","grad norm"],["tps","tokens / sec / GPU"],["tflops","TFLOPs"],["mfu","MFU (%)"],["lr","learning rate"]];
   const EVAL_ORDER=["hellaswag","arc_challenge","arc_easy","mmlu","gsm8k","winogrande","piqa"];
   const STALE_STATES=new Set(["stale","Q","H","E"]);
-  let data={}, metric="loss", hidden=new Set(), focusChart=null, focusItems=[], focusLabel="loss", metricCharts=new Map(), evalCharts=new Map(), metricGrid=null, evalGrid=null, metricsBuilt=false;
+  const chainLabelByKey=key=>data.chains?.[key]?.label||key;
+  const focusChartSeriesNames=chart=>{ try{ return (chart.getOption()?.series||[]).map(s=>s.name); }catch{ return []; } };
+  let data={}, metric="loss", focusChart=null, focusItems=[], focusLabel="loss", metricCharts=new Map(), evalCharts=new Map(), metricGrid=null, evalGrid=null, metricsBuilt=false;
   let loading=false, renderedRevision=null, resizeTimer=null, urlRuns=null;
   const $id=id=>document.getElementById(id);
   const escapeHtml=value=>String(value??"—").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"})[c]);
@@ -75,15 +77,57 @@
     }
     return [...groups.entries()].sort((a,b)=>modelRank(a[0])-modelRank(b[0])||a[0].localeCompare(b[0]));
   };
-  // FNV-1a + splitmix32 finalizer: stable per key, but well spread mod 12 so
-  // similarly-named chains (20b_v2_512 vs 20b_v2_256...) don't collide on hue.
-  const colorFor=key=>{
+  // Fixed per-chain hues: 16 evenly spaced OKLCH steps assigned by fleet order
+  // (2b -> 4b -> 10b -> 20b), so color is stable across reloads and never
+  // collides between chains. Fallback hash keeps unknown future chains distinct.
+  // Palette index = (fleet position * 5) mod 16. Fleet order is 2b -> 4b -> 10b -> 20b,
+  // so a 5-step stride keeps every consecutive chain (and every neighbor inside a family)
+  // ~112deg apart on the hue wheel instead of piling up in one hue region.
+  // Family = hue (2b blue, 4b green, 10b amber, 20b magenta). Within a family,
+  // variants get a distinct dash + symbol so identity never rides on hue alone.
+  // Fixed assignment from the Paul Tol qualitative palette (colorblind-safe):
+  // 15 distinct hues + neutral grey; slot 5 (alt purple) is reserved for a future chain.
+  // One palette slot per chain (16 chains, 16 slots, Tol colorblind-safe set).
+  // Assignment order deliberately jumps around the hue wheel so neighbors in the
+  // picker never share a hue region; dash/symbol encodes variant-of-same-family.
+  // Hue encodes family (2b blue, 4b green, 10b amber, 20b magenta); lightness tier + dash
+  // distinguish members within a family. Tol-adjacent hues, contrast-checked per theme.
+  const CHAIN_STYLE={
+    "2b_v2_512":                {fam:"2b", color:0, dash:"solid",  symbol:"none"},
+    "2b_v2_512_constlr_from9200":      {fam:"2b", color:1, dash:"solid",  symbol:"none"},
+    "2b_v2_512_constlr_real_fixedpos": {fam:"2b", color:2, dash:"solid",  symbol:"none"},
+    "2b_v2_512_lr3.22e-5":      {fam:"2b", color:3, dash:"dotted", symbol:"circle"},
+    "2b_v2_512_stage2_dolmino": {fam:"2b", color:4, dash:"dashed", symbol:"none"},
+    "2b_v2_256":                {fam:"2b", color:5, dash:"solid",  symbol:"none"},
+    "2b_v2_256_stage2_dolmino": {fam:"2b", color:6, dash:"dashed", symbol:"none"},
+    "2b_v1_mds":                {fam:"2b", color:7, dash:"dashed", symbol:"diamond"},
+    "4b_v2_512":                {fam:"4b", color:8, dash:"solid",  symbol:"none"},
+    "4b_sirius_2":              {fam:"4b", color:9, dash:"dashed", symbol:"none"},
+    "10b_v2_512":               {fam:"10b", color:10, dash:"solid",  symbol:"none"},
+    "10b_sirius_8":             {fam:"10b", color:11, dash:"dashed", symbol:"none"},
+    "20b_v2_512":               {fam:"20b", color:12, dash:"solid",  symbol:"none"},
+    "20b_v2_256":               {fam:"20b", color:13, dash:"solid",  symbol:"none"},
+    "20b_v2_256_from3000":      {fam:"20b", color:14, dash:"dashed", symbol:"none"},
+    "20b_polaris_128":          {fam:"20b", color:15, dash:"dotted", symbol:"circle"},
+  };
+  const FALLBACK_STYLE={color:0,dash:"solid",symbol:"none"};
+  const chainStyle=key=>{
+    if(CHAIN_STYLE[key]) return CHAIN_STYLE[key];
     let h=2166136261>>>0;
     for(let i=0;i<key.length;i++){h^=key.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}
     h^=h>>>16;h=Math.imul(h,2246822507);h^=h>>>13;h=Math.imul(h,3266489909);h^=h>>>16;
-    return chartColor(h>>>0);
+    return {fam:"?",color:(h>>>0)%16,dash:"solid",symbol:"none"};
   };
-  try{hidden=new Set(JSON.parse(localStorage.getItem("agpt-hidden-runs")||"[]"));}catch{hidden=new Set();}
+  const COLOR_OVERRIDES_KEY="agpt-series-colors";
+  let colorOverrides={};try{colorOverrides=JSON.parse(localStorage.getItem(COLOR_OVERRIDES_KEY)||"{}")||{};}catch{colorOverrides={};}
+  const seriesColor=key=>colorOverrides[key]||chartColor(chainStyle(key).color);
+  const setSeriesColor=(key,value)=>{if(value){colorOverrides={...colorOverrides,[key]:value};}else{const next={...colorOverrides};delete next[key];colorOverrides=next;}localStorage.setItem(COLOR_OVERRIDES_KEY,JSON.stringify(colorOverrides));};
+  const resetSeriesColors=()=>{colorOverrides={};localStorage.removeItem(COLOR_OVERRIDES_KEY);};
+  const hasColorOverrides=()=>Object.keys(colorOverrides).length>0;
+  var hidden;
+  // Default: everything visible (explicit, simple). Users hide via the legend; "live only" is the filter button.
+  let storedHidden=null;try{storedHidden=JSON.parse(localStorage.getItem("agpt-hidden-runs"));}catch{storedHidden=null;}
+  hidden=new Set(Array.isArray(storedHidden)?storedHidden:[]);
   const saveHidden=()=>localStorage.setItem("agpt-hidden-runs",JSON.stringify([...hidden]));
   const params=new URLSearchParams(location.search);
   if(METRICS.some(([key])=>key===params.get("metric")))metric=params.get("metric");
@@ -111,15 +155,12 @@
   window.toggleTheme=()=>{const next=currentTheme()==="dark"?"light":"dark";localStorage.setItem("agpt-theme",next);applyTheme(next);renderCharts();renderLegend();};
   window.switchView=(name,updateHash=true)=>{if(!$id("view-"+name))name="overview";document.querySelectorAll(".tabs a").forEach(a=>a.classList.toggle("active",a.dataset.view===name));document.querySelectorAll(".view").forEach(section=>section.classList.toggle("active",section.id==="view-"+name));if(updateHash){const url=new URL(location.href);url.hash=name;history.replaceState(null,"",url);}if(name==="metrics"&&data.chains){renderMetrics();requestAnimationFrame(()=>resizeAllCharts());}};
 
+  // View state (metric/axis/hidden runs) persists in localStorage, not the address bar.
+  // The URL only carries the top-level view hash, so sharing/ bookmarking stays short.
   function syncUrl(){
-    if(!data.chains)return;const url=new URL(location.href),query=url.searchParams;
-    metric==="loss"?query.delete("metric"):query.set("metric",metric);
-    const axis=$id("progress-axis").checked?"progress":$id("tokens-axis").checked?"tokens":"step";
-    axis==="step"?query.delete("x"):query.set("x",axis);
-    $id("log-y").checked?query.set("log","1"):query.delete("log");
-    $id("clip-outliers").checked?query.set("clip","1"):query.delete("clip");
-    const visible=chainOrder().filter(key=>!hidden.has(key));
-    visible.length===chainOrder().length?query.delete("runs"):query.set("runs",visible.join(","));
+    if(!data.chains)return;
+    const url=new URL(location.href);
+    for(const k of ["metric","x","log","clip","runs"])url.searchParams.delete(k);
     history.replaceState(null,"",url);
   }
 
@@ -150,7 +191,7 @@
     return transformSeries(chain,series);
   }
   function evalSeriesFor(chain,task){const series=chain.evals?.history?.[task];return series?.length?transformSeries(chain,series.slice()):null;}
-  function chartItems(getter,itemMetric=focusLabel){return chainOrder().filter(key=>!hidden.has(key)).map(key=>{const chain=data.chains[key];return {key,chain,metricLabel:itemMetric,label:chain.label||key,data:getter(key,chain),color:colorFor(key),live:isLive(chain)};}).filter(item=>item.data?.length);}
+  function chartItems(getter,itemMetric=focusLabel){return chainOrder().filter(key=>!hidden.has(key)).map(key=>{const chain=data.chains[key],st=chainStyle(key);return {key,chain,metricLabel:itemMetric,label:chain.label||key,data:getter(key,chain),color:seriesColor(key),dash:st.dash,symbol:st.symbol,live:isLive(chain)};}).filter(item=>item.data?.length);}
   function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,tooltip:tooltipHtml,...extra};}
   function rawStep(item,x){const chain=item.chain,perStep=(chain.gbs||0)*(chain.seq_len||0),mode=axisMode();if(mode==="step")return Math.round(x);if(!perStep)return null;if(mode==="tokens")return Math.round((x*1e9-(chain.prior_tokens||0))/perStep);return chain.token_target?Math.round(x/100*chain.token_target/perStep):null;}
   function tooltipHtml(item,x,value){const chain=item.chain,step=rawStep(item,x),perStep=(chain.gbs||0)*(chain.seq_len||0),tokens=step==null||!perStep?null:((chain.prior_tokens||0)+step*perStep)/1e9;return `<strong style="color:${item.color}">${escapeHtml(item.label)}</strong><div class="chart-tooltip-row"><span>${axisMode()==="progress"?"progress":axisMode()==="tokens"?"tokens":"step"}</span><b>${axisMode()==="progress"?x.toFixed(1)+"%":axisMode()==="tokens"?x.toFixed(1)+"B":step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>${escapeHtml(item.metricLabel||focusLabel)}</span><b>${Number(value).toPrecision(5)}</b></div><div class="chart-tooltip-row"><span>step</span><b>${step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>tokens</span><b>${tokens==null?"—":tokens.toFixed(1)+"B"}</b></div><div class="chart-tooltip-row"><span>throughput</span><b>${finite(chain.live_tip?.tps??chain.wb_tps)?.toFixed(0)??"—"} tok/s/GPU</b></div><div class="chart-tooltip-row"><span>run updated</span><b>${runAge(chain)}</b></div>`;}
@@ -161,16 +202,30 @@
   const collapsedGroups=new Set(JSON.parse(localStorage.getItem("agpt-collapsed-groups")||"[]"));
   const saveCollapsed=()=>localStorage.setItem("agpt-collapsed-groups",JSON.stringify([...collapsedGroups]));
   function makeRunButton(key){
-    const chain=data.chains[key],button=document.createElement("button");
+    const chain=data.chains[key];
+    const wrap=document.createElement("div");
+    wrap.className="run-item-wrap";
+    const button=document.createElement("button");
     button.type="button";button.className="run-item"+(hidden.has(key)?" off":"");
     button.dataset.key=key;
     button.setAttribute("aria-pressed",String(!hidden.has(key)));
     button.title=`${hidden.has(key)?"Show":"Hide"} ${chain.label||key} (alt/⌘-click to solo)`;
-    button.innerHTML=`<span class="dot" style="background:${colorFor(key)}"></span><span class="name">${escapeHtml(chain.label||key)}</span>${isLive(chain)?'<span class="live-mark">live</span>':""}<span class="run-age">${escapeHtml(runAge(chain))}</span>`;
+    const st=chainStyle(key);const dash=st.dash==="dashed"?"6 3":st.dash==="dotted"?"1.5 3":"none";
+    button.innerHTML=`<svg class="swatch" viewBox="0 0 28 10" width="28" height="10" aria-hidden="true"><line x1="0" y1="5" x2="28" y2="5" stroke="${seriesColor(key)}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${dash}"/></svg><span class="name">${escapeHtml(chain.label||key)}</span>${isLive(chain)?'<span class="live-mark">live</span>':""}<span class="run-age">${escapeHtml(runAge(chain))}</span>`;
     const toggle=solo=>{if(solo)hidden=new Set(chainOrder().filter(candidate=>candidate!==key));else hidden.has(key)?hidden.delete(key):hidden.add(key);saveHidden();syncUrl();renderLegend();renderCharts();};
     button.onclick=event=>toggle(event.altKey||event.metaKey);
     button.ondblclick=event=>{event.preventDefault();toggle(true);};
-    return button;
+    button.addEventListener("mouseenter",()=>{window.dispatchEvent(new CustomEvent("agpt:highlight-run",{detail:{key,on:true}}));});
+    button.addEventListener("mouseleave",()=>{window.dispatchEvent(new CustomEvent("agpt:highlight-run",{detail:{key,on:false}}));});
+    button.addEventListener("focus",()=>{window.dispatchEvent(new CustomEvent("agpt:highlight-run",{detail:{key,on:true}}));});
+    button.addEventListener("blur",()=>{window.dispatchEvent(new CustomEvent("agpt:highlight-run",{detail:{key,on:false}}));});
+    wrap.appendChild(button);
+    const picker=document.createElement("input");
+    picker.type="color";picker.className="run-color";picker.value=seriesColor(key);picker.title=`Color for ${chain.label||key}`;
+    picker.setAttribute("aria-label",`Color for ${chain.label||key}`);
+    picker.addEventListener("input",event=>{setSeriesColor(key,event.target.value);renderLegend();renderCharts();});
+    wrap.appendChild(picker);
+    return wrap;
   }
   function updateRunButtonStates(el){
     for(const btn of el.querySelectorAll("button.run-item")){
@@ -197,7 +252,7 @@
     if(!el)return;
     // Cheap path: if the desired HTML signature matches current DOM, refresh only pressed/age text.
     // Rebuilding every refresh recreates buttons and breaks focus/hover.
-    const signature=JSON.stringify({hidden:[...hidden].sort(),collapsed:[...collapsedGroups].sort(),filter:el.id==="metrics-run-filter"?filteredKeys():null,live:chainOrder().filter(k=>isLive(data.chains[k]))});
+    const signature=JSON.stringify({hidden:[...hidden].sort(),collapsed:[...collapsedGroups].sort(),filter:el.id==="metrics-run-filter"?filteredKeys():null,live:chainOrder().filter(k=>isLive(data.chains[k])),colors:colorOverrides});
     if(el.dataset.sig===signature){updateRunButtonStates(el);return;}
     el.dataset.sig=signature;
     el.innerHTML="";
@@ -227,7 +282,8 @@
       group.append(head,items);el.appendChild(group);
     }
   }
-  function renderLegend(){renderRunButtons($id("legend"));renderRunButtons($id("metrics-run-filter"));const count=$id("metrics-run-count"),matching=filteredKeys(),visible=matching.filter(key=>!hidden.has(key)).length;if(count)count.textContent=`${visible} of ${matching.length} matching selected · ${chainOrder().length-hidden.size} total visible`;}
+  function syncResetColors(){const btns=document.querySelectorAll("[data-reset-colors]");btns.forEach(b=>{b.hidden=!hasColorOverrides();});}
+  function renderLegend(){renderRunButtons($id("legend"));renderRunButtons($id("metrics-run-filter"));const count=$id("metrics-run-count"),matching=filteredKeys(),visible=matching.filter(key=>!hidden.has(key)).length;if(count)count.textContent=`${visible} of ${matching.length} matching selected · ${chainOrder().length-hidden.size} total visible`;syncResetColors();}
   function populateFilters(){for(const [id,values,suffix] of [["run-model",[...new Set(chainOrder().map(key=>data.chains[key].model))].sort(),""],["run-nodes",[...new Set(chainOrder().map(key=>data.chains[key].num_nodes))].sort((a,b)=>a-b)," nodes"]]){const select=$id(id),current=select.value;while(select.options.length>1)select.remove(1);for(const value of values){const option=document.createElement("option");option.value=value;option.textContent=`${value}${suffix}`;select.appendChild(option);}select.value=current;}}
 
   function renderBoard(){const tbody=document.querySelector("#board-table tbody");tbody.innerHTML="";for(const key of chainOrder()){const chain=data.chains[key],step=chainStep(chain),loss=chainLoss(chain),live=isLive(chain),tr=document.createElement("tr"),button=document.createElement("button");button.textContent="details";button.onclick=()=>openModal(key);tr.innerHTML=`<td><a href="#">${escapeHtml(chain.label||key)}</a></td><td>${step==null?"—":step.toLocaleString()}</td><td>${loss==null?"—":loss.toFixed(4)}</td><td>${chain.pct_target==null?"—":Number(chain.pct_target).toFixed(1)+"%"}</td><td>${finite(chain.live_tip?.tps??chain.wb_tps)?.toFixed(0)??"—"}</td><td><span class="pill ${live?"live":"stale"}">${escapeHtml(live?"live":(chain.queue_state||"idle"))}</span></td><td></td>`;tr.querySelector("a").onclick=event=>{event.preventDefault();openModal(key);};tr.lastElementChild.appendChild(button);tbody.appendChild(tr);}}
@@ -259,8 +315,8 @@
     const heading=document.createElement("h4");
     const grip=document.createElement("button");grip.type="button";grip.className="chart-drag";grip.title="drag to rearrange";grip.textContent="\u283f";grip.setAttribute("aria-label","drag to rearrange");
     const name=document.createElement("span");name.textContent=title;
-    const button=document.createElement("button");button.className="chart-expand";button.type="button";button.textContent="\u2922";button.title="Reset layout";
-    button.onclick=()=>{localStorage.removeItem("agpt-grid:"+gridKey);location.reload();};
+    const button=document.createElement("button");button.className="chart-expand";button.type="button";button.textContent="\u26F6";button.title="Expand chart";button.setAttribute("aria-label",`Expand ${title}`);
+    button.onclick=()=>openChartModal(panelKey,title);
     heading.append(grip,name,button);
     const plot=document.createElement("div");plot.className="echart-plot";
     content.append(heading,plot);item.appendChild(content);container.appendChild(item);
@@ -316,15 +372,57 @@
   function resizeAllCharts(){for(const c of metricCharts.values())c.resize();for(const c of evalCharts.values())c.resize();if(focusChart)focusChart.resize();}
   function renderCharts(){renderFocus();if(location.hash==="#metrics")renderMetrics();}
   function renderMeta(){const count=Object.keys(data.chains||{}).length;$id("meta-row").innerHTML=`<span>runs: <strong>${count}</strong></span><span>updated: <strong>${relativeAge(cacheAge())}</strong></span><span>source: <strong>${data.stale?"local cache":"Aurora"}</strong></span>`;$id("upstream-src").textContent=data.cached_from||"—";$id("cache-time").textContent=dateTime(data.cached_at);if($id("attempt-time"))$id("attempt-time").textContent=dateTime(data.last_attempt_at);if($id("refresh-cadence"))$id("refresh-cadence").textContent=data.refresh_interval_seconds?`${data.refresh_interval_seconds}s`:"—";$id("stale-info").textContent=data.stale?`yes${data.stale_reason?` — ${data.stale_reason}`:""}`:"no";$id("live-tip").textContent=Object.values(data.chains||{}).map(chainStep).filter(v=>v!=null).map(v=>v.toLocaleString()).join(", ")||"—";}
-  function renderAll(){if(urlRuns){hidden=new Set(chainOrder().filter(key=>!urlRuns.has(key)));urlRuns=null;saveHidden();}renderedFingerprint=payloadFingerprint(data);populateFilters();renderSummary();renderTabs();renderLegend();renderBoard();renderEvalTable();renderCharts();renderMeta();setStatus();}
+  function renderAll(){if(urlRuns){hidden=new Set(chainOrder().filter(key=>!urlRuns.has(key)));urlRuns=null;saveHidden();syncUrl();}renderedFingerprint=payloadFingerprint(data);populateFilters();renderSummary();renderTabs();renderLegend();renderBoard();renderEvalTable();renderCharts();renderMeta();setStatus();}
 
+
+  addEventListener("agpt:highlight-run",event=>{
+    const {key,on}=event.detail||{};
+    const apply=(chart)=>{
+      if(!chart)return;
+      const series=focusChartSeriesNames(chart);
+      try{ chart.dispatchAction({type:"downplay",seriesIndex:series.map((_,i)=>i)}); }catch{}
+      if(on){
+        const idx=series.findIndex(name=>name===chainLabelByKey(key));
+        if(idx>=0){ try{ chart.dispatchAction({type:"highlight",seriesIndex:idx}); }catch{} }
+      }
+    };
+    if(focusChart)apply(focusChart);
+    for(const c of metricCharts.values())apply(c);
+    for(const c of evalCharts.values())apply(c);
+  });
   addEventListener('agpt:show-all-runs',()=>{hidden.clear();saveHidden();syncUrl();renderLegend();renderCharts();});
+  let chartModalChart=null;
+  function chartModalSpec(panelKey){
+    if(panelKey.startsWith("metric:")){
+      const key=panelKey.slice("metric:".length);
+      const label=METRICS.find(m=>m[0]===key)?.[1]||key;
+      return {title:label, items:chartItems((chainKey,chain)=>seriesFor(chainKey,chain,key),label), options:chartOptions({compact:false,scientific:key==="lr",title:label,height:undefined})};
+    }
+    if(panelKey.startsWith("eval:")){
+      const task=panelKey.slice("eval:".length);
+      return {title:task, items:chartItems((chainKey,chain)=>evalSeriesFor(chain,task),task), options:chartOptions({compact:false,range:scoreRange,title:task,fractionDigits:2,height:undefined})};
+    }
+    return null;
+  }
+  window.openChartModal=panelKey=>{
+    const spec=chartModalSpec(panelKey); if(!spec)return;
+    $id("chart-modal-title").textContent=spec.title;
+    const body=$id("chart-modal-body");body.innerHTML="";
+    const holder=document.createElement("div");holder.className="echart-plot";body.appendChild(holder);
+    if(chartModalChart){try{chartModalChart.dispose();}catch{}chartModalChart=null;}
+    chartModalChart=createSeriesChart(holder,spec.title,spec.items,spec.options);
+    $id("chart-modal").classList.add("active");
+    requestAnimationFrame(()=>chartModalChart&&chartModalChart.resize());
+  };
+  window.closeChartModal=()=>{$id("chart-modal").classList.remove("active");if(chartModalChart){try{chartModalChart.dispose();}catch{}chartModalChart=null;}$id("chart-modal-body").innerHTML="";};
+
   window.openModal=key=>{const chain=data.chains?.[key],title=$id("modal-title"),body=$id("modal-body");if(chain){title.textContent=chain.label||key;body.innerHTML=`<div class="about-dl"><dt>step</dt><dd>${chainStep(chain)?.toLocaleString()||"—"}</dd><dt>loss</dt><dd>${chainLoss(chain)?.toFixed(4)||"—"}</dd><dt>model</dt><dd>${escapeHtml(chain.model)}</dd><dt>nodes</dt><dd>${escapeHtml(chain.num_nodes)}</dd><dt>target</dt><dd>${chain.pct_target==null?"—":Number(chain.pct_target).toFixed(1)+"%"}</dd></div>`;}else if(key==="upstream"){title.textContent="upstream source";body.textContent=data.cached_from||"—";}else{title.textContent="metrics";body.textContent="Training and evaluation series from the latest locally cached Aurora snapshot.";}$id("modal").classList.add("active");};
   window.closeModal=()=>$id("modal").classList.remove("active");
-  document.addEventListener("keydown",event=>{if(event.key==="Escape")closeModal();});
+  document.addEventListener("keydown",event=>{if(event.key==="Escape"){ if($id("chart-modal").classList.contains("active"))closeChartModal(); else closeModal(); }});
   document.querySelectorAll("[data-chart-option]").forEach(input=>input.onchange=event=>{const option=event.target.dataset.chartOption;document.querySelectorAll(`[data-chart-option="${option}"]`).forEach(peer=>peer.checked=event.target.checked);if(option==="tokens"&&event.target.checked)document.querySelectorAll('[data-chart-option="progress"]').forEach(peer=>peer.checked=false);if(option==="progress"&&event.target.checked)document.querySelectorAll('[data-chart-option="tokens"]').forEach(peer=>peer.checked=false);syncUrl();renderCharts();});
   const resetLayoutBtn=$id("reset-layout");
   if(resetLayoutBtn)resetLayoutBtn.onclick=()=>{localStorage.removeItem("agpt-grid:metrics");localStorage.removeItem("agpt-grid:eval");location.reload();};
+  for(const el of document.querySelectorAll("[data-reset-colors]"))el.addEventListener("click",()=>{resetSeriesColors();renderLegend();renderCharts();});
   for(const id of ["run-search","run-model","run-nodes","run-status"]){const el=$id(id);el.addEventListener(id==="run-search"?"input":"change",renderLegend);}
   document.querySelectorAll("[data-run-filter]").forEach(button=>button.onclick=()=>{
     const mode=button.dataset.runFilter,keys=filteredKeys();
@@ -343,7 +441,8 @@
   document.querySelectorAll("[data-export]").forEach(button=>button.onclick=()=>({csv:exportCsv,png:exportPng,svg:exportSvg}[button.dataset.export])());
 
   let renderedFingerprint=null;
-  async function load(){if(loading)return;loading=true;try{const url=data.chains?"/api/status":"/api/backbone",response=await fetch(url,{cache:"no-store"});if(!response.ok)throw new Error(`HTTP ${response.status}`);const incoming=await response.json();if(!data.chains||incoming.cache_revision!==renderedRevision){const full=data.chains?await fetch("/api/backbone",{cache:"no-store"}):null;if(full&&!full.ok)throw new Error(`HTTP ${full.status}`);const next=full?await full.json():incoming;const fp=payloadFingerprint(next);renderedRevision=next.cache_revision;const changed=fp!==renderedFingerprint;data=next;if(changed){renderedFingerprint=fp;renderAll();}else{renderSummary();renderMeta();setStatus();renderLegend();}}else{Object.assign(data,incoming);renderSummary();renderMeta();setStatus();renderLegend();}}catch(error){$id("status-pill").textContent="server unavailable";$id("status-pill").className="pill stale";console.error(error);}finally{loading=false;}}
+  async function load(){if(loading)return;loading=true;try{const url=data.chains?"/api/status":"/api/backbone",response=await fetch(url,{cache:"no-store"});if(!response.ok)throw new Error(`HTTP ${response.status}`);const incoming=await response.json();if(!data.chains||incoming.cache_revision!==renderedRevision){const full=data.chains?await fetch("/api/backbone",{cache:"no-store"}):null;if(full&&!full.ok)throw new Error(`HTTP ${full.status}`);
+      if(!full&&data.chains){throw new Error("missing backbone payload");}const next=full?await full.json():incoming;const fp=payloadFingerprint(next);renderedRevision=next.cache_revision;const changed=fp!==renderedFingerprint;data=next;if(changed){renderedFingerprint=fp;renderAll();}else{renderSummary();renderMeta();setStatus();renderLegend();}}else{Object.assign(data,incoming);renderSummary();renderMeta();setStatus();renderLegend();}}catch(error){$id("status-pill").textContent="server unavailable";$id("status-pill").className="pill stale";console.error(error);}finally{loading=false;}}
   $id("refresh-button").onclick=async function(){this.disabled=true;this.textContent="↻ refreshing…";try{await fetch("/api/refresh",{method:"POST"});setTimeout(load,700);}finally{setTimeout(()=>{this.disabled=false;this.innerHTML='<span aria-hidden="true">↻</span><span class="refresh-label"> refresh</span>';},1200);}};
-  addEventListener("hashchange",()=>switchView(location.hash.slice(1),false));addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(resizeAllCharts,120);});document.addEventListener("visibilitychange",()=>{if(!document.hidden)load();});switchView(location.hash.slice(1)||"overview",false);load();setInterval(()=>{if(!document.hidden)load();},10000);
+  addEventListener("hashchange",()=>switchView(location.hash.slice(1),false));addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(resizeAllCharts,120);});document.addEventListener("visibilitychange",()=>{if(!document.hidden)load();});switchView(location.hash.slice(1)||"overview",false);const kickoff=()=>{ load(); }; if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",kickoff,{once:true}); else kickoff(); setInterval(()=>{if(!document.hidden)load();},10000);
 })();

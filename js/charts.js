@@ -1,15 +1,16 @@
 // Series colors come from the kitty/ghostty terminal palettes (dark = cyberdream,
 // light = Catppuccin-Latte-derived), deepened on white to hold >=4.5:1 contrast.
 // They live in CSS custom properties so the charts and DOM cannot drift apart.
-const CHART_COLORS_DARK = ["#00b3e3","#ffff00","#fc1a70","#36ce5e","#f2ab47","#b388ff","#84d6eb","#ff5252","#b1ff59","#ef7fff","#38d9a9","#ff00ff"];
-const CHART_COLORS_LIGHT = ["#1e66f5","#d52f83","#0a8746","#a6671f","#8260cc","#00838f","#d73e33","#098195","#5b5bd6","#b34700","#e01a80","#6b7c1e"];
+const CHART_COLORS_DARK = ["#5ab0ff","#2f8ce0","#0f6ec4","#0a528a","#5adb8f","#2db75f","#0e9140","#07662a","#ffc65c","#e39a1d","#b56f00","#7d4c00","#ff8ad6","#e04fb0","#b02884","#721452"];
+const CHART_COLORS_LIGHT = ["#0070c0","#005a9d","#004578","#002f55","#00823e","#006a2d","#00521f","#003a15","#b35b00","#8f4100","#6b2a00","#471a00","#b4008c","#8c006c","#66004d","#420031"];
 
 const chartDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
 const cssVar = (name, fallback) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback; };
 const chartColor = index => {
-  const fromCss = cssVar(`--series-${(index % 12) + 1}`, "");
+  const palette = chartDark() ? CHART_COLORS_DARK : CHART_COLORS_LIGHT;
+  const fromCss = cssVar(`--series-${(index % palette.length) + 1}`, "");
   if (fromCss) return fromCss;
-  return (chartDark() ? CHART_COLORS_DARK : CHART_COLORS_LIGHT)[index % CHART_COLORS_LIGHT.length];
+  return palette[index % palette.length];
 };
 const chartTheme = () => ({
   fg: cssVar("--fg", chartDark() ? "#cccccc" : "#4c4f69"),
@@ -95,15 +96,17 @@ function createSeriesChart(el, label, items, options={}){
       symbolSize: opts.points ? 6 : 5,
       smooth: false,
       connectNulls: true,
-      lineStyle: { width: item.live ? 2.4 : 1.6, color: item.color, opacity: item.live ? 1 : 0.75 },
-      itemStyle: { color: item.color },
-      emphasis: { focus: "series" },
+      lineStyle: { width: item.live ? 2.6 : 1.3, color: item.color, opacity: item.live ? 1 : 0.3, type: item.dash || 'solid' },
+      itemStyle: { color: item.color, opacity: item.live ? 1 : 0.3 },
+      emphasis: { focus: 'series', blurScope: 'coordinateSystem', lineStyle: { width: 3.4, opacity: 1 }, itemStyle: { opacity: 1 } },
+      symbol: item.symbol && item.symbol !== 'none' ? item.symbol : (item.data.length <= 20 ? 'circle' : 'none'),
+      symbolSize: item.symbol && item.symbol !== 'none' ? 6 : (item.data.length <= 20 ? 5 : 0),
       data: item.data.map(([x, y]) => [x, (opts.logY && !(y > 0)) ? null : y]),
       z: item.live ? 5 : 3,
     }));
     const option = {
       animation: false,
-      grid: { left: 44, right: 12, top: opts.title === false ? 8 : 28, bottom: 28, containLabel: true },
+      grid: { left: 44, right: 12, top: opts.title === false ? 4 : 24, bottom: 46, containLabel: true },
       title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
       tooltip: {
         trigger: "axis",
@@ -125,11 +128,11 @@ function createSeriesChart(el, label, items, options={}){
       },
       legend: { show: false },
       xAxis: {
-        type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 26,
-        nameTextStyle: { color: theme.muted, fontSize: 11 },
+        type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
+        nameTextStyle: { color: theme.muted, fontSize: 10 },
         axisLine: { lineStyle: { color: theme.tick } },
         axisTick: { lineStyle: { color: theme.tick } },
-        axisLabel: { color: theme.muted, fontSize: 10, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
+        axisLabel: { color: theme.muted, fontSize: 9, margin: 6, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
         splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
         scale: true,
       },
@@ -138,11 +141,15 @@ function createSeriesChart(el, label, items, options={}){
         nameTextStyle: { color: theme.muted, fontSize: 11 },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 10, formatter: opts.scientific ? (v => Number(v).toExponential(1)) : (opts.fractionDigits != null ? (v => Number(v).toFixed(opts.fractionDigits)) : undefined) },
+        axisLabel: { color: theme.muted, fontSize: 10, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
         splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
         ...(yMin != null && yMax != null ? { min: yMin, max: yMax } : {}),
         scale: true,
       },
+      dataZoom: [
+        { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false },
+        { type: "slider", xAxisIndex: 0, height: 16, bottom: 4, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 9 }, brushSelect: true },
+      ],
       series,
     };
     const c = ensureChart();
