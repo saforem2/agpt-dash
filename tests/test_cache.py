@@ -266,3 +266,40 @@ class CacheManagerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_gutted_upstream_payload_cannot_replace_good_cache(self):
+        good = {
+            "chains": {
+                "run": {"series": {"loss": [[i, 1.0] for i in range(500)]}},
+            },
+            "cached_at": 950,
+            "cache_revision": 4,
+        }
+        self.cache_file.write_text(json.dumps(good))
+        original = self.cache_file.read_text()
+
+        def gutted(*args):
+            return ({"chains": {"run": {"series": {"loss": [[0, 1.0]] * 50}}}}, None, None)
+
+        manager = self.manager(gutted)
+        self.assertFalse(manager.refresh())
+        snapshot = manager.snapshot()
+        self.assertEqual(len(snapshot["chains"]["run"]["series"]["loss"]), 500)
+        self.assertIn("lost loss history", snapshot["cache_error"])
+        self.assertEqual(self.cache_file.read_text(), original)
+
+    def test_upstream_payload_with_enough_history_is_accepted(self):
+        good = {
+            "chains": {
+                "run": {"series": {"loss": [[i, 1.0] for i in range(500)]}},
+            },
+            "cached_at": 950,
+        }
+        self.cache_file.write_text(json.dumps(good))
+
+        def mostly_intact(*args):
+            return ({"chains": {"run": {"series": {"loss": [[i, 0.9] for i in range(450)]}}}}, None, None)
+
+        manager = self.manager(mostly_intact)
+        self.assertTrue(manager.refresh())
+        self.assertEqual(len(manager.snapshot()["chains"]["run"]["series"]["loss"]), 450)

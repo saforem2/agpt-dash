@@ -50,6 +50,32 @@ def sanitize_json(value):
     return value
 
 
+# A gutted backbone must never replace a good one. On 2026-12-07 the upstream
+# silently came up short: rev 1652 had 2,203 loss points vs rev 1226's 8,253
+# (73% gone), and the dashboard swapped it in because the only check was
+# "chains is non-empty". Reject any refresh that sheds more than
+# LOSS_RETENTION of the currently served loss points, unless the current
+# payload is too small for the ratio to be meaningful.
+LOSS_RETENTION = float(os.environ.get("AGPT_LOSS_RETENTION", "0.6"))
+LOSS_RETENTION_MIN = int(os.environ.get("AGPT_LOSS_RETENTION_MIN", "200"))
+# Set AGPT_ALLOW_SHRINK=1 for a one-off deliberate upstream shrink (e.g. a
+# deliberately trimmed rebuild). Bypass is opt-in, never the default.
+ALLOW_SHRINK = os.environ.get("AGPT_ALLOW_SHRINK") == "1"
+
+
+def loss_points(payload):
+    total = 0
+    chains = payload.get("chains") if isinstance(payload, dict) else None
+    if not isinstance(chains, dict):
+        return 0
+    for chain in chains.values():
+        series = chain.get("series") if isinstance(chain, dict) else None
+        loss = series.get("loss") if isinstance(series, dict) else None
+        if isinstance(loss, list):
+            total += len(loss)
+    return total
+
+
 def _loads_tolerant(text):
     # Upstream historically emitted bare NaN/Infinity, which are invalid JSON
     # but accepted by Python's json.loads. Parse then strip non-finite floats.
@@ -154,6 +180,15 @@ class CacheManager:
                 data = sanitize_json(fetched) if isinstance(fetched, dict) else fetched
                 if not isinstance(data, dict) or not isinstance(data.get("chains"), dict) or not data["chains"]:
                     raise ValueError("upstream payload contains no chains")
+                incoming_points = loss_points(data)
+                with self._lock:
+                    current_points = loss_points(self._payload) if self._payload else 0
+                if (not ALLOW_SHRINK and current_points >= LOSS_RETENTION_MIN
+                        and incoming_points < LOSS_RETENTION * current_points):
+                    raise ValueError(
+                        f"upstream payload lost loss history "
+                        f"({incoming_points} points vs {current_points} served); keeping last-known-good"
+                    )
                 now = self.clock()
                 payload = dict(data)
                 source_revision = finite_number(data.get("web_revision"))
