@@ -113,13 +113,13 @@ function createSeriesChart(el, label, items, options={}){
       symbolSize: opts.points ? 6 : 5,
       smooth: false,
       connectNulls: true,
-      lineStyle: { width: item.live ? 2.6 : 1.3, color: item.color, opacity: item.live ? 1 : 0.3, type: item.dash || 'solid' },
-      itemStyle: { color: item.color, opacity: item.live ? 1 : 0.3 },
+      lineStyle: { width: item.dim ? 1.5 : 2.2, color: item.color, opacity: item.dim ? 0.55 : 1, type: item.dash || 'solid' },
+      itemStyle: { color: item.color, opacity: item.dim ? 0.55 : 1 },
       emphasis: { focus: 'series', blurScope: 'coordinateSystem', lineStyle: { width: 3.4, opacity: 1 }, itemStyle: { opacity: 1 } },
       symbol: item.symbol && item.symbol !== 'none' ? item.symbol : (item.data.length <= 20 ? 'circle' : 'none'),
       symbolSize: item.symbol && item.symbol !== 'none' ? 6 : (item.data.length <= 20 ? 5 : 0),
       data: item.data.map(([x, y]) => [x, (opts.logY && !(y > 0)) ? null : y]),
-      z: item.live ? 5 : 3,
+      z: item.live ? 5 : (item.dim ? 2 : 3),
     }));
     const option = {
       animation: false,
@@ -153,7 +153,7 @@ function createSeriesChart(el, label, items, options={}){
         feature: {
           // Rectangle zoom: click the icon, drag a box, both axes zoom to it. Click again to exit.
           dataZoom: { yAxisIndex: 'all', title: { zoom: 'Box zoom (drag a rectangle)', back: 'Zoom out' } },
-          restore: { title: '还原 (reset zoom & selection)' },
+          restore: { title: 'Reset zoom' },
         },
       },
       legend: { show: false },
