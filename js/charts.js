@@ -173,7 +173,8 @@ function createSeriesChart(el, label, items, options={}){
         axisTick: { show: false },
         axisLabel: { color: theme.muted, fontSize: 10, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
         splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
-        ...(yMin != null && yMax != null ? { min: yMin, max: yMax } : {}),
+        min: (yMin != null && yMax != null) ? yMin : null,
+        max: (yMin != null && yMax != null) ? yMax : null,
         scale: true,
       },
       dataZoom: [
