@@ -107,7 +107,7 @@
     "10b_sirius_8":             {fam:"10b", color:11, dash:"dashed", symbol:"none"},
     "20b_v2_512":               {fam:"20b", color:12, dash:"solid",  symbol:"none"},
     "20b_v2_256":               {fam:"20b", color:13, dash:"solid",  symbol:"none"},
-    "20b_v2_256_from3000":      {fam:"20b", color:14, dash:"dashed", symbol:"none"},
+    "20b_v2_256_gbs12288_from3000": {fam:"20b", color:14, dash:"dashed", symbol:"none"},
     "20b_polaris_128":          {fam:"20b", color:15, dash:"dotted", symbol:"circle"},
   };
   const FALLBACK_STYLE={color:0,dash:"solid",symbol:"none"};
@@ -319,7 +319,9 @@
     const name=document.createElement("span");name.textContent=title;
     const button=document.createElement("button");button.className="chart-expand";button.type="button";button.textContent="\u26F6";button.title="Expand chart";button.setAttribute("aria-label",`Expand ${title}`);
     button.onclick=()=>openChartModal(panelKey,title);
-    heading.append(grip,name,button);
+    const reset=document.createElement("button");reset.type="button";reset.className="chart-reset";reset.textContent="\u21BA";reset.title="Reset zoom (y included)";reset.setAttribute("aria-label",`Reset zoom on ${title}`);
+    reset.onclick=()=>{const chart=metricCharts.get(panelKey.replace(/^metric:/,""))||evalCharts.get(panelKey.replace(/^eval:/,""));if(chart)chart.resetZoom();};
+    heading.append(grip,name,reset,button);
     const plot=document.createElement("div");plot.className="echart-plot";
     content.append(heading,plot);item.appendChild(content);container.appendChild(item);
     return {plot,item};

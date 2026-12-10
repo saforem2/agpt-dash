@@ -185,12 +185,19 @@ function createSeriesChart(el, label, items, options={}){
     };
     const c = ensureChart();
     if (!c) { empty.hidden = false; empty.textContent = "ECharts failed to load."; host.style.visibility = "hidden"; return null; }
-    c.setOption(option, { notMerge: true, lazyUpdate: true });
+    // Merge instead of replace so the x/y zoom the user just made survives
+    // the 10s background refresh. `notMerge: true` rebuilt the whole option
+    // (dataZoom included) on every payload, which silently undid any zoom.
+    // `replaceMerge: ["series"]` still swaps the series wholesale (so a run
+    // toggling off disappears) while keeping the user's dataZoom window.
+    c.setOption(option, { notMerge: false, replaceMerge: ["series"], lazyUpdate: true });
     return c;
   };
+  const resetZoom = () => { if (!chart) return; try { chart.dispatchAction({ type: 'restore' }); } catch {} };
   const controller = {
     update,
     resize: () => { try { chart && chart.resize(); } catch {} },
+    resetZoom,
     dispose,
   };
   update(items, options);
