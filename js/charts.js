@@ -22,47 +22,80 @@ const chartTheme = () => ({
   accentInk: cssVar("--accent-ink", chartDark() ? "#1c1c1c" : "#ffffff"),
 });
 
-// Cross-chart crosshair sync. echarts' own `connect` would also propagate
-// dataZoom (coupling every y-zoom across charts), so sync only the x pointer,
-// converted to each chart's pixel space. `syncing` guards against feedback.
+// Cross-chart pointer sync. Charts share a manual x cursor drawn per instance,
+// so only the hovered chart shows a tooltip and the others follow silently.
 const POINTER_SYNC = new Set();
 let syncingPointer = false;
+
+const xExtent = chart => {
+  try {
+    const extent = chart.getModel().getComponent('xAxis', 0)?.axis?.scale?.getExtent();
+    return Array.isArray(extent) && extent.length === 2 && extent.every(Number.isFinite) ? extent : null;
+  } catch { return null; }
+};
+
+const viewWindow = chart => {
+  const dz = (chart.getOption().dataZoom || []).find(d => (Array.isArray(d.xAxisIndex) ? d.xAxisIndex.includes(0) : d.xAxisIndex === 0));
+  const extent = xExtent(chart);
+  if (!dz || !extent) return extent;
+  const span = extent[1] - extent[0];
+  const start = Number.isFinite(dz.start) ? dz.start : 0;
+  const end = Number.isFinite(dz.end) ? dz.end : 100;
+  return [extent[0] + (start / 100) * span, extent[0] + (end / 100) * span];
+};
+
+const cursorFor = chart => {
+  if (chart.__agptCursor) return chart.__agptCursor;
+  try { chart.__agptCursor = chart.getZr().add(new echarts.graphic.Line({ silent: true, z: 100 })); return chart.__agptCursor; }
+  catch { return null; }
+};
+const setPointerCursor = (chart, dataX) => {
+  const grid = chart.getModel().getComponent('grid', 0)?.coordinateSystem?.getRect();
+  const px = chart.convertToPixel({ xAxisIndex: 0 }, dataX);
+  const cursor = cursorFor(chart);
+  if (!cursor) return;
+  if (!Number.isFinite(px)) { cursor.hide(); return; }
+  const top = grid ? grid.y : 0;
+  const bottom = grid ? grid.y + grid.height : chart.getHeight();
+  cursor.attr({ shape: { x1: px, x2: px, y1: top, y2: bottom }, style: { stroke: cssVar('--muted', '#8a8a8a'), lineWidth: 1, lineDash: [4, 3], opacity: 1 }, silent: true });
+  cursor.show();
+};
+
+const hidePointerCursor = chart => { try { chart.__agptCursor && chart.__agptCursor.hide(); } catch {} };
+
 function registerPointerSync(chart) {
   if (!chart || POINTER_SYNC.has(chart)) return;
-  chart.on('updateAxisPointer', event => {
+  const onMove = event => {
     if (syncingPointer) return;
-    const payload = event || {};
-    let value = null;
-    const axes = payload.axesInfo;
-    if (Array.isArray(axes)) { const x = axes.find(a => a.axisDim === 'x'); if (x && Number.isFinite(x.value)) value = x.value; }
-    if (value == null && Number.isFinite(payload.x)) {
-      const v = chart.convertFromPixel({ xAxisIndex: 0 }, [payload.x, payload.y || 0]);
-      value = Array.isArray(v) ? v[0] : v;
-    }
-    if (!Number.isFinite(value)) {
-      // pointer left: hide it everywhere
-      syncingPointer = true;
-      try { for (const other of POINTER_SYNC) { if (other !== chart) { try { other.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' }); } catch {} } } }
-      finally { syncingPointer = false; }
-      return;
-    }
+    const point = event?.event?.offsetX != null ? event.event : null;
+    if (!point) return;
+    const vm = chart.convertFromPixel({ gridIndex: 0 }, [point.offsetX, point.offsetY]);
+    const value = Array.isArray(vm) ? vm[0] : vm;
+    if (!Number.isFinite(value)) return;
     syncingPointer = true;
     try {
+      setPointerCursor(chart, value);
       for (const other of POINTER_SYNC) {
         if (other === chart) continue;
-        try {
-          const grid = other.getModel().getComponent('grid', 0)?.coordinateSystem?.getRect();
-          const px = other.convertToPixel({ xAxisIndex: 0 }, value);
-          if (!Number.isFinite(px)) continue;
-          const py = grid ? grid.y + grid.height / 2 : 1;
-          other.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'mousemove', x: px, y: py });
-        } catch {}
+        const win = viewWindow(other);
+        if (!win || value < win[0] || value > win[1]) { hidePointerCursor(other); continue; }
+        setPointerCursor(other, value);
       }
     } finally { syncingPointer = false; }
-  });
+  };
+  const onOut = () => {
+    if (syncingPointer) return;
+    syncingPointer = true;
+    try { for (const other of POINTER_SYNC) hidePointerCursor(other); } finally { syncingPointer = false; }
+  };
+  chart.getZr().on('mousemove', onMove);
+  chart.getZr().on('globalout', onOut);
   POINTER_SYNC.add(chart);
 }
-function unregisterPointerSync(chart) { POINTER_SYNC.delete(chart); }
+function unregisterPointerSync(chart) {
+  POINTER_SYNC.delete(chart);
+  if (chart.__agptCursor) { try { chart.getZr().remove(chart.__agptCursor); } catch {} chart.__agptCursor = null; }
+}
 
 function rollingMedian(points, window=25){
   if(!Array.isArray(points) || points.length <= 3) return points;
@@ -101,6 +134,8 @@ function scoreRange(columns){
 // items: [{ key, label, color, live, data: [[x, y], ...] }]
 // A chart slot owns a persistent ECharts instance and an empty-state overlay.
 // update() rebuilds the option in place instead of tearing down DOM/canvas.
+const AXIS_POINTER_LABEL = { show: false };
+
 function createSeriesChart(el, label, items, options={}){
   el.innerHTML = "";
   const host = document.createElement("div");
@@ -174,7 +209,7 @@ function createSeriesChart(el, label, items, options={}){
       title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
       tooltip: {
         trigger: "axis",
-        axisPointer: { type: "cross", lineStyle: { color: theme.tick } },
+        axisPointer: { type: "line", label: AXIS_POINTER_LABEL, lineStyle: { color: theme.tick } },
         backgroundColor: cssVar("--card", theme.panel),
         borderColor: theme.tick,
         textStyle: { color: theme.fg, fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
