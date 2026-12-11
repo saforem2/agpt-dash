@@ -22,6 +22,48 @@ const chartTheme = () => ({
   accentInk: cssVar("--accent-ink", chartDark() ? "#1c1c1c" : "#ffffff"),
 });
 
+// Cross-chart crosshair sync. echarts' own `connect` would also propagate
+// dataZoom (coupling every y-zoom across charts), so sync only the x pointer,
+// converted to each chart's pixel space. `syncing` guards against feedback.
+const POINTER_SYNC = new Set();
+let syncingPointer = false;
+function registerPointerSync(chart) {
+  if (!chart || POINTER_SYNC.has(chart)) return;
+  chart.on('updateAxisPointer', event => {
+    if (syncingPointer) return;
+    const payload = event || {};
+    let value = null;
+    const axes = payload.axesInfo;
+    if (Array.isArray(axes)) { const x = axes.find(a => a.axisDim === 'x'); if (x && Number.isFinite(x.value)) value = x.value; }
+    if (value == null && Number.isFinite(payload.x)) {
+      const v = chart.convertFromPixel({ xAxisIndex: 0 }, [payload.x, payload.y || 0]);
+      value = Array.isArray(v) ? v[0] : v;
+    }
+    if (!Number.isFinite(value)) {
+      // pointer left: hide it everywhere
+      syncingPointer = true;
+      try { for (const other of POINTER_SYNC) { if (other !== chart) { try { other.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'leave' }); } catch {} } } }
+      finally { syncingPointer = false; }
+      return;
+    }
+    syncingPointer = true;
+    try {
+      for (const other of POINTER_SYNC) {
+        if (other === chart) continue;
+        try {
+          const grid = other.getModel().getComponent('grid', 0)?.coordinateSystem?.getRect();
+          const px = other.convertToPixel({ xAxisIndex: 0 }, value);
+          if (!Number.isFinite(px)) continue;
+          const py = grid ? grid.y + grid.height / 2 : 1;
+          other.dispatchAction({ type: 'updateAxisPointer', currTrigger: 'mousemove', x: px, y: py });
+        } catch {}
+      }
+    } finally { syncingPointer = false; }
+  });
+  POINTER_SYNC.add(chart);
+}
+function unregisterPointerSync(chart) { POINTER_SYNC.delete(chart); }
+
 function rollingMedian(points, window=25){
   if(!Array.isArray(points) || points.length <= 3) return points;
   const half = Math.floor(window/2), out = new Array(points.length);
@@ -71,16 +113,19 @@ function createSeriesChart(el, label, items, options={}){
 
   let chart = null;
   let ro = null;
+  let preparedCache = [];
+  let logY = false;
   const ensureChart = () => {
     if (chart || typeof echarts === "undefined") return chart;
     chart = echarts.init(host, null, { renderer: "canvas" });
+    registerPointerSync(chart);
     ro = new ResizeObserver(() => { try { chart && chart.resize(); } catch {} });
     ro.observe(host);
     return chart;
   };
   const dispose = () => {
     if (ro) { try { ro.disconnect(); } catch {} ro = null; }
-    if (chart) { try { chart.dispose(); } catch {} chart = null; }
+    if (chart) { unregisterPointerSync(chart); try { chart.dispose(); } catch {} chart = null; }
   };
   const update = (nextItems, nextOptions) => {
     const opts = nextOptions || options;
@@ -102,6 +147,8 @@ function createSeriesChart(el, label, items, options={}){
     host.style.visibility = "visible";
     const theme = chartTheme();
     const xLabel = opts.progressAxis ? "run progress (%)" : opts.tokensAxis ? "tokens seen (billions)" : "training step (cumulative)";
+    preparedCache = prepared;
+    logY = !!opts.logY;
     const clipped = opts.clip ? percentileRange(prepared.map(item => item.data.map(p => p[1]))) : null;
     const fixed = typeof opts.range === "function" ? opts.range(prepared.map(item => item.data.map(p => p[1]))) : opts.range;
     const yMin = fixed?.[0] ?? clipped?.[0];
@@ -195,10 +242,46 @@ function createSeriesChart(el, label, items, options={}){
     return c;
   };
   const resetZoom = () => { if (!chart) return; try { chart.dispatchAction({ type: 'restore' }); } catch {} };
+  // Zoom the y axis to the data currently inside the x window (with a small pad).
+  // Lets the user keep the x position and re-fit magnitude after panning/zooming.
+  const fitYZoom = () => {
+    if (!chart) return;
+    let xMin = null, xMax = null;
+    try {
+      const dz = (chart.getOption().dataZoom || []).find(d => Array.isArray(d.xAxisIndex) ? d.xAxisIndex.includes(0) : d.xAxisIndex === 0);
+      if (dz && Number.isFinite(dz.start) && Number.isFinite(dz.end)) {
+        const xAxis = chart.getModel().getComponent('xAxis', 0);
+        const extent = xAxis && xAxis.axis && xAxis.axis.scale ? xAxis.axis.scale.getExtent() : null;
+        if (extent && Number.isFinite(extent[0]) && Number.isFinite(extent[1])) {
+          const span = extent[1] - extent[0];
+          if (span > 0) { xMin = extent[0] + (dz.start / 100) * span; xMax = extent[0] + (dz.end / 100) * span; }
+        }
+      }
+    } catch {}
+    let lo = Infinity, hi = -Infinity;
+    for (const item of preparedCache) {
+      for (const p of item.data) {
+        const x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        if (xMin != null && (x < xMin || x > xMax)) continue;
+        if (logY && !(y > 0)) continue;
+        if (y < lo) lo = y;
+        if (y > hi) hi = y;
+      }
+    }
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return;
+    if (lo === hi) { const eps = Math.abs(lo) || 1; lo -= eps * 0.05; hi += eps * 0.05; }
+    else { const pad = (hi - lo) * 0.05; lo -= pad; hi += pad; }
+    if (logY && lo <= 0) lo = hi / 100;
+    const yZoom = (chart.getOption().dataZoom || []).findIndex(d => Array.isArray(d.yAxisIndex) ? d.yAxisIndex.includes(0) : d.yAxisIndex === 0);
+    if (yZoom < 0) return;
+    try { chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: yZoom, startValue: lo, endValue: hi }); } catch {}
+  };
   const controller = {
     update,
     resize: () => { try { chart && chart.resize(); } catch {} },
     resetZoom,
+    fitYZoom,
     dispose,
   };
   update(items, options);

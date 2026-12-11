@@ -319,9 +319,12 @@
     const name=document.createElement("span");name.textContent=title;
     const button=document.createElement("button");button.className="chart-expand";button.type="button";button.textContent="\u26F6";button.title="Expand chart";button.setAttribute("aria-label",`Expand ${title}`);
     button.onclick=()=>openChartModal(panelKey,title);
+    const findChart=()=>metricCharts.get(panelKey.replace(/^metric:/,""))||evalCharts.get(panelKey.replace(/^eval:/,""));
     const reset=document.createElement("button");reset.type="button";reset.className="chart-reset";reset.textContent="\u21BA";reset.title="Reset zoom (y included)";reset.setAttribute("aria-label",`Reset zoom on ${title}`);
-    reset.onclick=()=>{const chart=metricCharts.get(panelKey.replace(/^metric:/,""))||evalCharts.get(panelKey.replace(/^eval:/,""));if(chart)chart.resetZoom();};
-    heading.append(grip,name,reset,button);
+    reset.onclick=()=>{const chart=findChart();if(chart)chart.resetZoom();};
+    const fitY=document.createElement("button");fitY.type="button";fitY.className="chart-reset chart-fity";fitY.textContent="fit y";fitY.title="Fit y-axis to visible x-range";fitY.setAttribute("aria-label",`Fit y-axis to visible x-range on ${title}`);
+    fitY.onclick=()=>{const chart=findChart();if(chart&&chart.fitYZoom)chart.fitYZoom();};
+    heading.append(grip,name,fitY,reset,button);
     const plot=document.createElement("div");plot.className="echart-plot";
     content.append(heading,plot);item.appendChild(content);container.appendChild(item);
     return {plot,item};

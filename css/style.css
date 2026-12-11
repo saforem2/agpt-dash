@@ -286,3 +286,4 @@ h1{ font-size:22px; } h2{ font-size:15px; } h3{ font-size:13px; color:var(--mute
 .run-groups-head .link-button{ margin-left:0; }
 .chart-reset{ appearance:none; border:0; background:transparent; color:var(--muted); cursor:pointer; font:12px/1 ui-monospace,SFMono-Regular,Menlo,monospace; padding:2px 4px; border-radius:4px; }
 .chart-reset:hover{ color:var(--accent); background:var(--control); }
+.chart-fity{ font-size:10px; letter-spacing:0.02em; text-transform:lowercase; }
