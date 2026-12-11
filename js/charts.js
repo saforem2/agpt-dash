@@ -150,6 +150,26 @@ function createSeriesChart(el, label, items, options={}){
   let ro = null;
   let preparedCache = [];
   let logY = false;
+  // Shift+wheel zooms y only (echarts' per-axis zoomOnMouseWheel can't express
+  // modifier exclusivity, so plain wheel would zoom both otherwise).
+  const onWheel = ev => {
+    if (!chart || !ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const opt = chart.getOption();
+    const dz = (opt.dataZoom || []).findIndex(d => (Array.isArray(d.yAxisIndex) ? d.yAxisIndex.includes(0) : d.yAxisIndex === 0));
+    if (dz < 0) return;
+    const cur = opt.dataZoom[dz];
+    const span = (cur.end - cur.start) || 100;
+    const factor = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
+    const next = Math.max(1, Math.min(100, span * factor));
+    const center = (cur.start + cur.end) / 2;
+    let start = center - next / 2, end = center + next / 2;
+    if (start < 0) { end -= start; start = 0; }
+    if (end > 100) { start -= end - 100; end = 100; }
+    try { chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: dz, start: Math.max(0, start), end: Math.min(100, end) }); } catch {}
+  };
+  host.addEventListener('wheel', onWheel, { passive: false, capture: true });
   const ensureChart = () => {
     if (chart || typeof echarts === "undefined") return chart;
     chart = echarts.init(host, null, { renderer: "canvas" });
@@ -159,6 +179,7 @@ function createSeriesChart(el, label, items, options={}){
     return chart;
   };
   const dispose = () => {
+    host.removeEventListener('wheel', onWheel, { capture: true });
     if (ro) { try { ro.disconnect(); } catch {} ro = null; }
     if (chart) { unregisterPointerSync(chart); try { chart.dispose(); } catch {} chart = null; }
   };
@@ -261,7 +282,7 @@ function createSeriesChart(el, label, items, options={}){
       },
       dataZoom: [
         { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, zoomLock: false },
-        { type: "inside", yAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: "shift", moveOnMouseMove: false, moveOnMouseWheel: false },
+        { type: "inside", yAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false, zoomLock: false },
         { type: "slider", xAxisIndex: 0, height: 12, bottom: 2, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 9 }, brushSelect: true },
       ],
       series,

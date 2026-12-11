@@ -6,7 +6,7 @@
 <title>agpt-dash — RL dashboard</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><text y=%2226%22 font-size=%2228%22>◇</text></svg>">
 <link rel="stylesheet" href="/webassets/gridstack.min.css?v=10.3.1">
-<link rel="stylesheet" href="/css/style.css?v=20">
+<link rel="stylesheet" href="/css/style.css?v=21">
 </head>
 <body>
 <header class="nav">
@@ -99,6 +99,7 @@
           <button type="button" id="reset-layout">reset layout</button>
         </div>
       </div>
+      <p class="chart-hint">wheel zooms x · <kbd>shift</kbd>+wheel zooms y · <span aria-hidden="true">↺</span> resets · <em>fit y</em> re-fits y to the visible x-window</p>
       <div class="chart-controls metrics-chart-controls">
         <label><input type="checkbox" data-chart-option="tokens"> tokens axis</label>
         <label><input type="checkbox" data-chart-option="progress"> normalize progress</label>
@@ -167,7 +168,7 @@
 <script src="/webassets/echarts.min.js"></script>
 <script src="/webassets/gridstack-all.min.js"></script>
 <script src="/js/format.js"></script>
-<script src="/js/charts.js?v=35"></script>
+<script src="/js/charts.js?v=36"></script>
 <script src="/js/app.js?v=28"></script>
 </body>
 </html>
