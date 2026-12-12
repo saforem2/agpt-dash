@@ -180,26 +180,6 @@ function createSeriesChart(el, label, items, options={}){
   let showLegend = false;
   if (legendKey) { try { showLegend = localStorage.getItem(legendKey) === '1'; } catch {} }
   let legendSelection = null; // seriesName -> bool, mirrored from the chart legend state
-  // Shift+wheel zooms y only (echarts' per-axis zoomOnMouseWheel can't express
-  // modifier exclusivity, so plain wheel would zoom both otherwise).
-  const onWheel = ev => {
-    if (!chart || !ev.shiftKey || ev.ctrlKey || ev.metaKey) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    const opt = chart.getOption();
-    const dz = (opt.dataZoom || []).findIndex(d => (Array.isArray(d.yAxisIndex) ? d.yAxisIndex.includes(0) : d.yAxisIndex === 0));
-    if (dz < 0) return;
-    const cur = opt.dataZoom[dz];
-    const span = (cur.end - cur.start) || 100;
-    const factor = ev.deltaY > 0 ? 1.15 : 1 / 1.15;
-    const next = Math.max(1, Math.min(100, span * factor));
-    const center = (cur.start + cur.end) / 2;
-    let start = center - next / 2, end = center + next / 2;
-    if (start < 0) { end -= start; start = 0; }
-    if (end > 100) { start -= end - 100; end = 100; }
-    try { chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: dz, start: Math.max(0, start), end: Math.min(100, end) }); } catch {}
-  };
-  host.addEventListener('wheel', onWheel, { passive: false, capture: true });
   const ensureChart = () => {
     if (chart || typeof echarts === "undefined") return chart;
     chart = echarts.init(host, null, { renderer: "canvas" });
@@ -208,8 +188,53 @@ function createSeriesChart(el, label, items, options={}){
     ro.observe(host);
     return chart;
   };
+  // Shift+drag = transient box-zoom (brush select), plain drag stays pan.
+  // Only deactivates the mode if we were the ones who activated it.
+  let boxZoomOurs = false;
+  const setBoxZoom = on => {
+    if (on === boxZoomOurs) return;
+    boxZoomOurs = on;
+    if (chart) { try { chart.dispatchAction({ type: 'takeGlobalCursor', key: 'dataZoomSelect', dataZoomSelectActive: on }); } catch {} }
+  };
+  const inFormField = ev => { const t = ev.target; return t && t.closest && t.closest('input, select, textarea'); };
+  const onKeyDown = ev => { if (ev.key === 'Shift' && !inFormField(ev)) setBoxZoom(true); };
+  const onKeyUp = ev => { if (ev.key === 'Shift') setBoxZoom(false); };
+  const onBlur = () => setBoxZoom(false);
+  // Modifier+wheel zoom, handled before echarts so plain wheel can scroll the page.
+  const zoomIndices = axis => { if (!chart) return []; const dz = chart.getOption().dataZoom || []; return dz.map((d, i) => axis === 'x'
+    ? ((Array.isArray(d.xAxisIndex) ? d.xAxisIndex.includes(0) : d.xAxisIndex === 0) ? i : -1)
+    : ((Array.isArray(d.yAxisIndex) ? d.yAxisIndex.includes(0) : d.yAxisIndex === 0) ? i : -1)).filter(i => i >= 0); };
+  const onWheel = ev => {
+    const axis = (ev.shiftKey && !ev.altKey) || (ev.ctrlKey && !ev.altKey && !ev.metaKey) ? 'x' : ((ev.altKey || ev.metaKey) && !ev.shiftKey ? 'y' : null);
+    if (!axis || !chart) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const idx = zoomIndices(axis);
+    if (!idx.length) return;
+    const dz = (chart.getOption().dataZoom || []);
+    const cur = dz.find(d => (axis === 'x'
+      ? (Array.isArray(d.xAxisIndex) ? d.xAxisIndex.includes(0) : d.xAxisIndex === 0)
+      : (Array.isArray(d.yAxisIndex) ? d.yAxisIndex.includes(0) : d.yAxisIndex === 0)));
+    if (!cur) return;
+    const span = ((cur.end ?? 100) - (cur.start ?? 0)) || 100;
+    const step = Math.min(1.5, Math.max(1.05, 1 + Math.abs(ev.deltaY) / 200));
+    const factor = ev.deltaY > 0 ? step : 1 / step;
+    const next = Math.max(1, Math.min(100, span * factor));
+    const center = ((cur.start ?? 0) + (cur.end ?? 100)) / 2;
+    let start = center - next / 2, end = center + next / 2;
+    if (start < 0) { end -= start; start = 0; }
+    if (end > 100) { start -= end - 100; end = 100; }
+    try { chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: idx, start: Math.max(0, start), end: Math.min(100, end) }); } catch {}
+  };
+  host.addEventListener('wheel', onWheel, { capture: true, passive: false });
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
   const dispose = () => {
     host.removeEventListener('wheel', onWheel, { capture: true });
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onBlur);
     if (ro) { try { ro.disconnect(); } catch {} ro = null; }
     if (chart) { unregisterPointerSync(chart); try { chart.dispose(); } catch {} chart = null; }
   };
@@ -312,7 +337,10 @@ function createSeriesChart(el, label, items, options={}){
         scale: true,
       },
       dataZoom: [
-        { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, zoomLock: false },
+        // Wheel zoom is handled by a capture-phase listener on the host (see below):
+        // zrender's built-in wheel handler calls preventDefault() even when its
+        // modifier check fails, which would trap plain wheel over charts.
+        { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: false, moveOnMouseMove: true, moveOnMouseWheel: false, zoomLock: false },
         { type: "inside", yAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false, zoomLock: false },
         { type: "slider", xAxisIndex: 0, height: 12, bottom: 2, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 13, fontFamily: CHART_FONT }, brushSelect: true },
       ],
