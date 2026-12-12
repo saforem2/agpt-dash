@@ -304,3 +304,8 @@ h1{ font-size:26px; } h2{ font-size:18px; } h3{ font-size:15px; color:var(--mute
 .x-range-input[type="number"]{ -moz-appearance:textfield; }
 .x-range-clear{ appearance:none; border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; line-height:1; padding:0 3px; border-radius:4px; }
 .x-range-clear:hover{ color:var(--accent); }
+.run-symbol{ appearance:none; background:var(--control); color:var(--fg); border:1px solid var(--line); border-radius:6px; font:12px/1 var(--font); padding:2px 4px 2px 6px; cursor:pointer; }
+.run-symbol:focus{ outline:1px solid var(--accent); }
+.chart-select{ appearance:none; background:var(--control); color:var(--fg); border:1px solid var(--line); border-radius:6px; font:inherit; font-size:13px; padding:2px 6px; margin-left:4px; cursor:pointer; }
+.chart-select:focus{ outline:1px solid var(--accent); }
+.chart-controls label:has(.chart-select){ display:inline-flex; align-items:center; }

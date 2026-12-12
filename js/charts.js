@@ -244,9 +244,9 @@ function createSeriesChart(el, label, items, options={}){
     const series = prepared.map(item => ({
       name: item.label,
       type: "line",
-      showSymbol: opts.points === true,
-      symbol: item.symbol && item.symbol !== 'none' ? item.symbol : 'circle',
-      symbolSize: opts.points ? 8 : 7,
+      showSymbol: item.symbol !== "none",
+      symbol: item.symbol && item.symbol !== "none" ? item.symbol : (opts.defaultSymbol && opts.defaultSymbol !== "none" ? opts.defaultSymbol : "circle"),
+      symbolSize: opts.points ? 8 : 6,
       smooth: false,
       connectNulls: true,
       lineStyle: { width: item.dim ? 2 : 3, color: item.color, opacity: item.dim ? 0.55 : 1, type: item.dash || 'solid' },

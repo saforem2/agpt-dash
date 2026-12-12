@@ -119,11 +119,23 @@
     return {fam:"?",color:(h>>>0)%16,dash:"solid",symbol:"none"};
   };
   const COLOR_OVERRIDES_KEY="agpt-series-colors";
+  const SYMBOL_OVERRIDES_KEY="agpt-series-symbols";
   let colorOverrides={};try{colorOverrides=JSON.parse(localStorage.getItem(COLOR_OVERRIDES_KEY)||"{}")||{};}catch{colorOverrides={};}
+  let symbolOverrides={};try{symbolOverrides=JSON.parse(localStorage.getItem(SYMBOL_OVERRIDES_KEY)||"{}")||{};}catch{symbolOverrides={};}
   const seriesColor=key=>colorOverrides[key]||chartColor(chainStyle(key).color);
+  // Default marker is a circle (was: implicit "none" for most runs); "auto" in the
+  // picker resolves here, so overriding to "none" per run is the opt-out.
+  const MARKER_DEFAULT_KEY="agpt-marker-default";
+  let markerDefault="circle"; try{ const v=localStorage.getItem(MARKER_DEFAULT_KEY); if(v) markerDefault=v; }catch{}
+  const defaultSymbol=()=>markerDefault;
+  const setDefaultSymbol=value=>{markerDefault=value||"circle";try{localStorage.setItem(MARKER_DEFAULT_KEY,markerDefault);}catch{}};
+  const seriesSymbol=key=>symbolOverrides[key]||defaultSymbol();
+  const seriesSymbolOverride=key=>symbolOverrides[key]||null;
+
   const setSeriesColor=(key,value)=>{if(value){colorOverrides={...colorOverrides,[key]:value};}else{const next={...colorOverrides};delete next[key];colorOverrides=next;}localStorage.setItem(COLOR_OVERRIDES_KEY,JSON.stringify(colorOverrides));};
-  const resetSeriesColors=()=>{colorOverrides={};localStorage.removeItem(COLOR_OVERRIDES_KEY);};
-  const hasColorOverrides=()=>Object.keys(colorOverrides).length>0;
+  const setSeriesSymbol=(key,value)=>{if(value&&value!=="auto"){symbolOverrides={...symbolOverrides,[key]:value};}else{const next={...symbolOverrides};delete next[key];symbolOverrides=next;}localStorage.setItem(SYMBOL_OVERRIDES_KEY,JSON.stringify(symbolOverrides));};
+  const resetSeriesColors=()=>{colorOverrides={};localStorage.removeItem(COLOR_OVERRIDES_KEY);symbolOverrides={};localStorage.removeItem(SYMBOL_OVERRIDES_KEY);};
+  const hasColorOverrides=()=>Object.keys(colorOverrides).length>0||Object.keys(symbolOverrides).length>0;
   var hidden;
   // Default: everything visible (explicit, simple). Users hide via the legend; "live only" is the filter button.
   let storedHidden=null;try{storedHidden=JSON.parse(localStorage.getItem("agpt-hidden-runs"));}catch{storedHidden=null;}
@@ -193,10 +205,10 @@
     return transformSeries(chain,series);
   }
   function evalSeriesFor(chain,task){const series=chain.evals?.history?.[task];return series?.length?transformSeries(chain,series.slice()):null;}
-  function chartItems(getter,itemMetric=focusLabel){const anyLive=chainOrder().some(key=>!hidden.has(key)&&isLive(data.chains[key]));return chainOrder().filter(key=>!hidden.has(key)).map(key=>{const chain=data.chains[key],st=chainStyle(key);return {key,chain,metricLabel:itemMetric,label:chain.label||key,data:getter(key,chain),color:seriesColor(key),dash:st.dash,symbol:st.symbol,live:isLive(chain),dim:anyLive&&!isLive(chain)};}).filter(item=>item.data?.length);}
+  function chartItems(getter,itemMetric=focusLabel){const anyLive=chainOrder().some(key=>!hidden.has(key)&&isLive(data.chains[key]));return chainOrder().filter(key=>!hidden.has(key)).map(key=>{const chain=data.chains[key],st=chainStyle(key);return {key,chain,metricLabel:itemMetric,label:chain.label||key,data:getter(key,chain),color:seriesColor(key),dash:st.dash,symbol:seriesSymbol(key),live:isLive(chain),dim:anyLive&&!isLive(chain)};}).filter(item=>item.data?.length);}
   const readXRange=()=>{const minEl=document.querySelector(".js-x-min"),maxEl=document.querySelector(".js-x-max");if(!minEl)return null;const lo=parseFloat(minEl.value),hi=parseFloat(maxEl.value);const hasLo=Number.isFinite(lo),hasHi=Number.isFinite(hi);if(!hasLo&&!hasHi)return null;if(hasLo&&hasHi&&lo>=hi)return {invalid:true};return {lo:hasLo?lo:null,hi:hasHi?hi:null};};
   const xRangeIsReady=r=>!!r && !r.invalid;
-  function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,smooth:$id("smooth-series").checked,tooltip:tooltipHtml,xRange:xRangeIsReady(readXRange())?readXRange():null,...extra};}
+  function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,smooth:$id("smooth-series").checked,tooltip:tooltipHtml,defaultSymbol:defaultSymbol(),xRange:xRangeIsReady(readXRange())?readXRange():null,...extra};}
   function rawStep(item,x){const chain=item.chain,perStep=(chain.gbs||0)*(chain.seq_len||0),mode=axisMode();if(mode==="step")return Math.round(x);if(!perStep)return null;if(mode==="tokens")return Math.round((x*1e9-(chain.prior_tokens||0))/perStep);return chain.token_target?Math.round(x/100*chain.token_target/perStep):null;}
   function tooltipHtml(item,x,value){const chain=item.chain,step=rawStep(item,x),perStep=(chain.gbs||0)*(chain.seq_len||0),tokens=step==null||!perStep?null:((chain.prior_tokens||0)+step*perStep)/1e9;return `<strong style="color:${item.color}">${escapeHtml(item.label)}</strong><div class="chart-tooltip-row"><span>${axisMode()==="progress"?"progress":axisMode()==="tokens"?"tokens":"step"}</span><b>${axisMode()==="progress"?x.toFixed(1)+"%":axisMode()==="tokens"?x.toFixed(1)+"B":step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>${escapeHtml(item.metricLabel||focusLabel)}</span><b>${Number(value).toPrecision(5)}</b></div><div class="chart-tooltip-row"><span>step</span><b>${step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>tokens</span><b>${tokens==null?"—":tokens.toFixed(1)+"B"}</b></div><div class="chart-tooltip-row"><span>throughput</span><b>${finite(chain.live_tip?.tps??chain.wb_tps)?.toFixed(0)??"—"} tok/s/GPU</b></div><div class="chart-tooltip-row"><span>run updated</span><b>${runAge(chain)}</b></div>`;}
   function renderFocus(){focusLabel=METRICS.find(item=>item[0]===metric)?.[1]||metric;focusItems=chartItems((key,chain)=>seriesFor(key,chain),focusLabel);const opts=chartOptions({height:360,scientific:metric==="lr",title:`${focusLabel} · all chains`});if(!focusChart){focusChart=createSeriesChart($id("focus-chart"),focusLabel,focusItems,{...opts,legendKey:'focus'});}else focusChart.update(focusItems,opts);syncLegendToggle($id("focus-legend-toggle"),()=>focusChart);}
@@ -229,6 +241,13 @@
     picker.setAttribute("aria-label",`Color for ${chain.label||key}`);
     picker.addEventListener("input",event=>{setSeriesColor(key,event.target.value);renderLegend();renderCharts();});
     wrap.appendChild(picker);
+    const sym=document.createElement("select");
+    sym.className="run-symbol";sym.title=`Marker for ${chain.label||key}`;sym.setAttribute("aria-label",`Marker for ${chain.label||key}`);
+    const symbols=[["auto","inherit"],["circle","circle"],["rect","square"],["triangle","triangle"],["diamond","diamond"],["pin","pin"],["arrow","arrow"],["none","none (hide)"]];
+    const current=symbolOverrides[key]||"auto";
+    sym.innerHTML=symbols.map(([v,label])=>`<option value="${v}"${v===current?" selected":""}>${label}</option>`).join("");
+    sym.addEventListener("change",event=>{const v=event.target.value==="auto"?null:event.target.value;setSeriesSymbol(key,v);renderCharts();});
+    wrap.appendChild(sym);
     return wrap;
   }
   function updateRunButtonStates(el){
@@ -463,6 +482,9 @@
   const syncXRangeInputs=(source)=>{const group=source.closest(".x-range");if(!group)return;const min=group.querySelector(".js-x-min"),max=group.querySelector(".js-x-max");document.querySelectorAll(".js-x-min").forEach(el=>{if(el!==min)el.value=min.value;});document.querySelectorAll(".js-x-max").forEach(el=>{if(el!==max)el.value=max.value;});};
   const applyXRangeFromUI=()=>{const range=readXRange();document.querySelectorAll(".js-x-min").forEach((el,i)=>{el.setCustomValidity(range&&range.invalid&&i===0?"min must be less than max":"");});const active=range&&!range.invalid?range:null;for(const chart of [focusChart,...metricCharts.values(),...evalCharts.values()]){if(chart&&chart.setXRange)chart.setXRange(active);}if(chartModalChart&&chartModalChart.setXRange)chartModalChart.setXRange(active);};
   for(const el of xRangeInputs){el.addEventListener("input",event=>{syncXRangeInputs(event.target);applyXRangeFromUI();});el.addEventListener("change",()=>{const r=readXRange();if(r&&r.invalid){el.setCustomValidity("min must be less than max");return;}el.setCustomValidity("");renderCharts();});}
+  const markerSelects=[...document.querySelectorAll(".js-marker-global")];
+  const syncMarkerSelects=(value,source)=>{for(const el of markerSelects){if(el!==source)el.value=value;}};
+  for(const el of markerSelects){el.value=markerDefault;el.addEventListener("change",event=>{setDefaultSymbol(event.target.value);syncMarkerSelects(event.target.value,event.target);renderCharts();});}
   for(const btn of document.querySelectorAll(".js-x-clear")){btn.addEventListener("click",()=>{document.querySelectorAll(".js-x-min,.js-x-max").forEach(el=>{el.value=""});applyXRangeFromUI();renderCharts();});}
   bindLegendToggle("focus-legend-toggle", () => focusChart);
   bindLegendToggle("modal-legend-toggle", () => chartModalChart);
