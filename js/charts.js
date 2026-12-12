@@ -254,7 +254,7 @@ function createSeriesChart(el, label, items, options={}){
     }));
     const option = {
       animation: false,
-      grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: showLegend ? 78 : 46, containLabel: true },
+      grid: { left: 2, right: 6, top: opts.title === false ? 4 : 24, bottom: showLegend ? 78 : 46, containLabel: true },
       title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 15, fontWeight: 600, fontFamily: CHART_FONT } },
       tooltip: {
         trigger: "axis",
@@ -289,8 +289,8 @@ function createSeriesChart(el, label, items, options={}){
       },
       legend: legendOption(showLegend, theme),
       xAxis: {
-        type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
-        nameTextStyle: { color: theme.muted, fontSize: 14, fontFamily: CHART_FONT },
+        type: "value", name: xLabel, nameLocation: "middle", nameGap: opts.compact ? 26 : 18,
+        nameTextStyle: { color: theme.muted, fontSize: opts.compact ? 11 : 14, fontFamily: CHART_FONT },
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: theme.muted, fontSize: 13, margin: 8, fontFamily: CHART_FONT, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
@@ -298,8 +298,8 @@ function createSeriesChart(el, label, items, options={}){
         scale: true,
       },
       yAxis: {
-        type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: opts.compact ? 0 : 34,
-        nameTextStyle: { color: theme.muted, fontSize: 14, fontFamily: CHART_FONT },
+        type: opts.logY ? "log" : "value", name: label, nameLocation: "middle", nameGap: opts.compact ? 30 : 34,
+        nameTextStyle: { color: theme.muted, fontSize: opts.compact ? 11 : 15, fontFamily: CHART_FONT },
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { color: theme.muted, fontSize: 13, margin: 8, fontFamily: CHART_FONT, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
