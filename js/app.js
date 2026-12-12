@@ -197,7 +197,7 @@
   function chartOptions(extra={}){return {axisMode:axisMode(),tokensAxis:$id("tokens-axis").checked,progressAxis:$id("progress-axis").checked,logY:$id("log-y").checked,clip:$id("clip-outliers").checked,smooth:$id("smooth-series").checked,tooltip:tooltipHtml,...extra};}
   function rawStep(item,x){const chain=item.chain,perStep=(chain.gbs||0)*(chain.seq_len||0),mode=axisMode();if(mode==="step")return Math.round(x);if(!perStep)return null;if(mode==="tokens")return Math.round((x*1e9-(chain.prior_tokens||0))/perStep);return chain.token_target?Math.round(x/100*chain.token_target/perStep):null;}
   function tooltipHtml(item,x,value){const chain=item.chain,step=rawStep(item,x),perStep=(chain.gbs||0)*(chain.seq_len||0),tokens=step==null||!perStep?null:((chain.prior_tokens||0)+step*perStep)/1e9;return `<strong style="color:${item.color}">${escapeHtml(item.label)}</strong><div class="chart-tooltip-row"><span>${axisMode()==="progress"?"progress":axisMode()==="tokens"?"tokens":"step"}</span><b>${axisMode()==="progress"?x.toFixed(1)+"%":axisMode()==="tokens"?x.toFixed(1)+"B":step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>${escapeHtml(item.metricLabel||focusLabel)}</span><b>${Number(value).toPrecision(5)}</b></div><div class="chart-tooltip-row"><span>step</span><b>${step?.toLocaleString()||"—"}</b></div><div class="chart-tooltip-row"><span>tokens</span><b>${tokens==null?"—":tokens.toFixed(1)+"B"}</b></div><div class="chart-tooltip-row"><span>throughput</span><b>${finite(chain.live_tip?.tps??chain.wb_tps)?.toFixed(0)??"—"} tok/s/GPU</b></div><div class="chart-tooltip-row"><span>run updated</span><b>${runAge(chain)}</b></div>`;}
-  function renderFocus(){focusLabel=METRICS.find(item=>item[0]===metric)?.[1]||metric;focusItems=chartItems((key,chain)=>seriesFor(key,chain),focusLabel);const opts=chartOptions({height:360,scientific:metric==="lr",title:`${focusLabel} · all chains`});if(!focusChart){focusChart=createSeriesChart($id("focus-chart"),focusLabel,focusItems,opts);}else focusChart.update(focusItems,opts);}
+  function renderFocus(){focusLabel=METRICS.find(item=>item[0]===metric)?.[1]||metric;focusItems=chartItems((key,chain)=>seriesFor(key,chain),focusLabel);const opts=chartOptions({height:360,scientific:metric==="lr",title:`${focusLabel} · all chains`});if(!focusChart){focusChart=createSeriesChart($id("focus-chart"),focusLabel,focusItems,{...opts,legendKey:'focus'});}else focusChart.update(focusItems,opts);syncLegendToggle($id("focus-legend-toggle"),()=>focusChart);}
   function renderTabs(){const el=$id("metric-tabs");el.innerHTML="";for(const [key,label] of METRICS){const button=document.createElement("button");button.type="button";button.textContent=label;button.setAttribute("aria-selected",String(key===metric));button.onclick=()=>{metric=key;syncUrl();renderTabs();renderFocus();};el.appendChild(button);}}
   function runAge(chain){const tipAge=agedSeconds(chain.live_tip?.age);if(isLive(chain)&&tipAge!=null)return relativeAge(tipAge);const stamp=finite(chain.updated_ts)??finite(chain.wb_ts);if(stamp)return relativeAge(Math.max(0,Date.now()/1000-stamp));const logAge=agedSeconds(chain.log_age);if(logAge!=null)return relativeAge(logAge);return "reference";}
   function filteredKeys(){const query=($id("run-search")?.value||"").trim().toLowerCase(),model=$id("run-model")?.value||"",nodes=$id("run-nodes")?.value||"",status=$id("run-status")?.value||"";return chainOrder().filter(key=>{const chain=data.chains[key],live=isLive(chain);return (!query||`${key} ${chain.label||""}`.toLowerCase().includes(query))&&(!model||chain.model===model)&&(!nodes||String(chain.num_nodes)===nodes)&&(!status||(status==="live")===live);});}
@@ -303,6 +303,34 @@
     grid.on("resizestop",()=>resizeAllCharts());
     return grid;
   }
+  const chartLegendKey = panelKey => String(panelKey || "").replace(/^[^:]+:/, "");
+  const syncLegendToggle = (btn, findChart) => {
+    if (!btn) return;
+    const c = findChart();
+    const on = !!(c && c.isLegendVisible && c.isLegendVisible());
+    btn.setAttribute("aria-pressed", String(on));
+    btn.classList.toggle("on", on);
+  };
+  const bindLegendToggle = (id, findChart) => {
+    const btn = $id(id);
+    if (!btn || btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+    btn.onclick = () => { const c = findChart(); if (!c || !c.setLegendVisible) return; c.setLegendVisible(!(c.isLegendVisible && c.isLegendVisible())); syncLegendToggle(btn, findChart); };
+  };
+  const makeLegendToggle = (panelKey, findChart) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chart-legend-toggle";
+    btn.textContent = "legend";
+    btn.title = "Toggle legend for this chart";
+    btn.setAttribute("aria-pressed", "false");
+    btn.dataset.legendToggle = chartLegendKey(panelKey);
+    try { if (localStorage.getItem("agpt-chart-legend:" + chartLegendKey(panelKey)) === "1") { btn.setAttribute("aria-pressed", "true"); btn.classList.add("on"); } } catch {}
+    const sync = () => { const c = findChart(); const on = !!(c && c.isLegendVisible && c.isLegendVisible()); btn.setAttribute("aria-pressed", String(on)); btn.classList.toggle("on", on); };
+    btn.onclick = () => { const c = findChart(); if (!c || !c.setLegendVisible) return; c.setLegendVisible(!(c.isLegendVisible && c.isLegendVisible())); sync(); };
+    btn.sync = sync;
+    return btn;
+  };
   function makeChartCard(container,title,panelKey,gridKey){
     const item=document.createElement("div");
     item.className="grid-stack-item";
@@ -324,7 +352,8 @@
     reset.onclick=()=>{const chart=findChart();if(chart)chart.resetZoom();};
     const fitY=document.createElement("button");fitY.type="button";fitY.className="chart-reset chart-fity";fitY.textContent="fit y";fitY.title="Fit y-axis to visible x-range";fitY.setAttribute("aria-label",`Fit y-axis to visible x-range on ${title}`);
     fitY.onclick=()=>{const chart=findChart();if(chart&&chart.fitYZoom)chart.fitYZoom();};
-    heading.append(grip,name,fitY,reset,button);
+    const legendBtn = makeLegendToggle(panelKey, findChart);
+    heading.append(grip,name,legendBtn,fitY,reset,button);
     const plot=document.createElement("div");plot.className="echart-plot";
     content.append(heading,plot);item.appendChild(content);container.appendChild(item);
     return {plot,item};
@@ -334,14 +363,14 @@
     grid.classList.add("grid-stack");evalGridEl.classList.add("grid-stack");
     for(const [key,label] of METRICS){
       const card=makeChartCard(grid,label,`metric:${key}`,"metrics");
-      metricCharts.set(key,createSeriesChart(card.plot,label,[],chartOptions({compact:true,scientific:key==="lr",title:false,height:220})));
+      metricCharts.set(key,createSeriesChart(card.plot,label,[],{...chartOptions({compact:true,scientific:key==="lr",title:false,height:220}),legendKey:'metric:'+key}));
     }
     metricGrid=initGrid(grid,"metrics");
     const tasks=[];for(const chain of Object.values(data.chains||{}))for(const task of Object.keys(chain.evals?.history||{}))if(!tasks.includes(task))tasks.push(task);
     const ordered=EVAL_ORDER.filter(t=>tasks.includes(t)).concat(tasks.filter(t=>!EVAL_ORDER.includes(t)));
     for(const task of ordered){
       const card=makeChartCard(evalGridEl,task,`eval:${task}`,"eval");
-      evalCharts.set(task,createSeriesChart(card.plot,task,[],chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2})));
+      evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
     }
     evalGrid=initGrid(evalGridEl,"eval");
     metricsBuilt=true;
@@ -364,7 +393,7 @@
       evalGridEl.innerHTML="";
       for(const task of ordered){
         const card=makeChartCard(evalGridEl,task,`eval:${task}`,"eval");
-        evalCharts.set(task,createSeriesChart(card.plot,task,[],chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2})));
+        evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
       }
       evalGrid=initGrid(evalGridEl,"eval");
     }
@@ -417,7 +446,8 @@
     const body=$id("chart-modal-body");body.innerHTML="";
     const holder=document.createElement("div");holder.className="echart-plot";body.appendChild(holder);
     if(chartModalChart){try{chartModalChart.dispose();}catch{}chartModalChart=null;}
-    chartModalChart=createSeriesChart(holder,spec.title,spec.items,spec.options);
+    chartModalChart=createSeriesChart(holder,spec.title,spec.items,{...spec.options,legendKey:'modal:'+panelKey});
+    syncLegendToggle($id("modal-legend-toggle"), () => chartModalChart);
     $id("chart-modal").classList.add("active");
     requestAnimationFrame(()=>chartModalChart&&chartModalChart.resize());
   };
@@ -427,6 +457,8 @@
   window.closeModal=()=>$id("modal").classList.remove("active");
   document.addEventListener("keydown",event=>{if(event.key==="Escape"){ if($id("chart-modal").classList.contains("active"))closeChartModal(); else closeModal(); }});
   document.querySelectorAll("[data-chart-option]").forEach(input=>input.onchange=event=>{const option=event.target.dataset.chartOption;document.querySelectorAll(`[data-chart-option="${option}"]`).forEach(peer=>peer.checked=event.target.checked);if(option==="tokens"&&event.target.checked)document.querySelectorAll('[data-chart-option="progress"]').forEach(peer=>peer.checked=false);if(option==="progress"&&event.target.checked)document.querySelectorAll('[data-chart-option="tokens"]').forEach(peer=>peer.checked=false);syncUrl();renderCharts();});
+  bindLegendToggle("focus-legend-toggle", () => focusChart);
+  bindLegendToggle("modal-legend-toggle", () => chartModalChart);
   const resetLayoutBtn=$id("reset-layout");
   if(resetLayoutBtn)resetLayoutBtn.onclick=()=>{localStorage.removeItem("agpt-grid:metrics");localStorage.removeItem("agpt-grid:eval");location.reload();};
   for(const el of document.querySelectorAll("[data-reset-colors]"))el.addEventListener("click",()=>{resetSeriesColors();renderLegend();renderCharts();});

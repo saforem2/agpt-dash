@@ -22,6 +22,28 @@ const chartTheme = () => ({
   accentInk: cssVar("--accent-ink", chartDark() ? "#1c1c1c" : "#ffffff"),
 });
 
+// Per-chart legend: native echarts legend, toggled by a card-level button.
+// Items carry `key`; the strip below the chart is the control surface so many
+// series stay readable. `agptLegend` lets callers swap just the legend block.
+const legendOption = (show, theme) => ({
+  show,
+  type: 'scroll',
+  bottom: 24,
+  left: 0,
+  right: 0,
+  icon: 'roundRect',
+  itemWidth: 14,
+  itemHeight: 3,
+  itemGap: 10,
+  textStyle: { color: theme.muted, fontSize: 10, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+  inactiveColor: theme.tick,
+  inactiveBorderColor: theme.tick,
+  pageIconColor: theme.muted,
+  pageIconInactiveColor: theme.tick,
+  pageTextStyle: { color: theme.muted, fontSize: 10 },
+  tooltip: { show: true },
+});
+
 // Cross-chart pointer sync. Charts share a manual x cursor drawn per instance,
 // so only the hovered chart shows a tooltip and the others follow silently.
 const POINTER_SYNC = new Set();
@@ -150,6 +172,10 @@ function createSeriesChart(el, label, items, options={}){
   let ro = null;
   let preparedCache = [];
   let logY = false;
+  const legendKey = options.legendKey ? `agpt-chart-legend:${options.legendKey}` : null;
+  let showLegend = false;
+  if (legendKey) { try { showLegend = localStorage.getItem(legendKey) === '1'; } catch {} }
+  let legendSelection = null; // seriesName -> bool, mirrored from the chart legend state
   // Shift+wheel zooms y only (echarts' per-axis zoomOnMouseWheel can't express
   // modifier exclusivity, so plain wheel would zoom both otherwise).
   const onWheel = ev => {
@@ -226,7 +252,7 @@ function createSeriesChart(el, label, items, options={}){
     }));
     const option = {
       animation: false,
-      grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: 46, containLabel: true },
+      grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: showLegend ? 78 : 46, containLabel: true },
       title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
       tooltip: {
         trigger: "axis",
@@ -259,7 +285,7 @@ function createSeriesChart(el, label, items, options={}){
           restore: { title: 'Reset zoom' },
         },
       },
-      legend: { show: false },
+      legend: legendOption(showLegend, theme),
       xAxis: {
         type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
         nameTextStyle: { color: theme.muted, fontSize: 10 },
@@ -289,13 +315,31 @@ function createSeriesChart(el, label, items, options={}){
     };
     const c = ensureChart();
     if (!c) { empty.hidden = false; empty.textContent = "ECharts failed to load."; host.style.visibility = "hidden"; return null; }
+    if (!c.__legendBound) {
+      c.on('legendselectchanged', ev => {
+        legendSelection = Object.assign({}, ev.selected || {});
+        try { el.dispatchEvent(new CustomEvent('agpt:legend-changed', { bubbles: true, detail: { selected: legendSelection } })); } catch {}
+      });
+      c.__legendBound = true;
+    }
     // Merge instead of replace so the x/y zoom the user just made survives
     // the 10s background refresh. `notMerge: true` rebuilt the whole option
     // (dataZoom included) on every payload, which silently undid any zoom.
     // `replaceMerge: ["series"]` still swaps the series wholesale (so a run
     // toggling off disappears) while keeping the user's dataZoom window.
     c.setOption(option, { notMerge: false, replaceMerge: ["series"], lazyUpdate: true });
+    if (legendSelection) {
+      try { c.setOption({ legend: { selected: legendSelection, show: showLegend } }); } catch {}
+    }
     return c;
+  };
+  const setLegendVisible = (show) => {
+    showLegend = !!show;
+    if (legendKey) { try { localStorage.setItem(legendKey, showLegend ? '1' : '0'); } catch {} }
+    if (!chart) return;
+    // Flip via a full rebuild of the option so `grid.bottom` tracks the legend.
+    try { chart.setOption({ legend: { show: showLegend }, grid: { bottom: showLegend ? 78 : 46 } }); } catch {}
+    try { chart.resize(); } catch {}
   };
   const resetZoom = () => { if (!chart) return; try { chart.dispatchAction({ type: 'restore' }); } catch {} };
   // Zoom the y axis to the data currently inside the x window (with a small pad).
@@ -338,6 +382,8 @@ function createSeriesChart(el, label, items, options={}){
     resize: () => { try { chart && chart.resize(); } catch {} },
     resetZoom,
     fitYZoom,
+    setLegendVisible,
+    isLegendVisible: () => showLegend,
     dispose,
   };
   update(items, options);
