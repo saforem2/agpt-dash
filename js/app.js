@@ -370,7 +370,7 @@
     const ordered=EVAL_ORDER.filter(t=>tasks.includes(t)).concat(tasks.filter(t=>!EVAL_ORDER.includes(t)));
     for(const task of ordered){
       const card=makeChartCard(evalGridEl,task,`eval:${task}`,"eval");
-      evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
+      evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,points:true,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
     }
     evalGrid=initGrid(evalGridEl,"eval");
     metricsBuilt=true;
@@ -393,13 +393,13 @@
       evalGridEl.innerHTML="";
       for(const task of ordered){
         const card=makeChartCard(evalGridEl,task,`eval:${task}`,"eval");
-        evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
+        evalCharts.set(task,createSeriesChart(card.plot,task,[],{...chartOptions({compact:true,range:scoreRange,points:true,title:false,height:220,fractionDigits:2}),legendKey:'eval:'+task}));
       }
       evalGrid=initGrid(evalGridEl,"eval");
     }
     for(const task of ordered){
       const chart=evalCharts.get(task);if(!chart)continue;
-      chart.update(chartItems((chainKey,chain)=>evalSeriesFor(chain,task),task),chartOptions({compact:true,range:scoreRange,title:false,height:220,fractionDigits:2}));
+      chart.update(chartItems((chainKey,chain)=>evalSeriesFor(chain,task),task),chartOptions({compact:true,range:scoreRange,points:true,title:false,height:220,fractionDigits:2}));
     }
     for(const chart of metricCharts.values())chart.resize();
     for(const chart of evalCharts.values())chart.resize();
@@ -436,7 +436,7 @@
     }
     if(panelKey.startsWith("eval:")){
       const task=panelKey.slice("eval:".length);
-      return {title:task, items:chartItems((chainKey,chain)=>evalSeriesFor(chain,task),task), options:chartOptions({compact:false,range:scoreRange,title:task,fractionDigits:2,height:undefined})};
+      return {title:task, items:chartItems((chainKey,chain)=>evalSeriesFor(chain,task),task), options:chartOptions({compact:false,range:scoreRange,points:true,title:task,fractionDigits:2,height:undefined})};
     }
     return null;
   }
