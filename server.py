@@ -8,6 +8,7 @@ import json
 import math
 import os
 import socketserver
+import subprocess
 import tempfile
 import threading
 import time
@@ -18,8 +19,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CACHE_FILE = Path(os.environ.get("AGPT_CACHE_FILE", Path.home() / ".agpt-dash" / "cache.json"))
 UPSTREAM = os.environ.get("AGPT_UPSTREAM", "http://127.0.0.1:8712/api/backbone")
-REFRESH_SECONDS = max(5, int(os.environ.get("AGPT_REFRESH_SECONDS", "20")))
-STALE_SECONDS = max(REFRESH_SECONDS, int(os.environ.get("AGPT_STALE_SECONDS", "90")))
+# REFRESH_SECONDS=0 disables the background poll entirely; refresh then happens
+# only when the user presses the button. The background loop used to re-hit the
+# upstream every 20s even when nobody was looking.
+REFRESH_SECONDS = int(os.environ.get("AGPT_REFRESH_SECONDS", "0"))
+STALE_SECONDS = max(1, int(os.environ.get("AGPT_STALE_SECONDS", "90")))
+SYNC_CMD = os.environ.get("AGPT_SYNC_CMD", "")
+SYNC_TIMEOUT = float(os.environ.get("AGPT_SYNC_TIMEOUT", "120"))
+SYNC_LOG = os.environ.get("AGPT_SYNC_LOG", str(Path.home() / ".agpt-dash" / "sync.log"))
 
 
 class NotModified(Exception):
@@ -50,14 +57,16 @@ def sanitize_json(value):
     return value
 
 
-# A gutted backbone must never replace a good one. On 2026-12-07 the upstream
-# silently came up short: rev 1652 had 2,203 loss points vs rev 1226's 8,253
-# (73% gone), and the dashboard swapped it in because the only check was
-# "chains is non-empty". Reject any refresh that sheds more than
-# LOSS_RETENTION of the currently served loss points, unless the current
-# payload is too small for the ratio to be meaningful.
+# Fast-moving Aurora experiments re-embed into a fresh backbone, which is why a
+# newer payload legitimately carries newer points. What we must never do is
+# silently roll BACK to an older snapshot: that is what happened when the
+# Aurora cache was rebuilt from stale inputs and mbph happily swapped 8,253
+# points of Dec-7 data for an older Dec-5 snapshot. Refuse that swap too.
 LOSS_RETENTION = float(os.environ.get("AGPT_LOSS_RETENTION", "0.6"))
 LOSS_RETENTION_MIN = int(os.environ.get("AGPT_LOSS_RETENTION_MIN", "200"))
+# Set AGPT_ALLOW_REGRESSION=1 to force acceptance of an older snapshot (e.g.
+# after an intentional rollback upstream). Bypass is opt-in only.
+ALLOW_REGRESSION = os.environ.get("AGPT_ALLOW_REGRESSION") == "1"
 # Set AGPT_ALLOW_SHRINK=1 for a one-off deliberate upstream shrink (e.g. a
 # deliberately trimmed rebuild). Bypass is opt-in, never the default.
 ALLOW_SHRINK = os.environ.get("AGPT_ALLOW_SHRINK") == "1"
@@ -182,12 +191,21 @@ class CacheManager:
                     raise ValueError("upstream payload contains no chains")
                 incoming_points = loss_points(data)
                 with self._lock:
-                    current_points = loss_points(self._payload) if self._payload else 0
+                    current = self._payload or {}
+                    current_points = loss_points(current)
+                    current_built = finite_number(current.get("built_at"))
+                incoming_built = finite_number(data.get("built_at"))
                 if (not ALLOW_SHRINK and current_points >= LOSS_RETENTION_MIN
                         and incoming_points < LOSS_RETENTION * current_points):
                     raise ValueError(
                         f"upstream payload lost loss history "
                         f"({incoming_points} points vs {current_points} served); keeping last-known-good"
+                    )
+                if (not ALLOW_REGRESSION and current_built is not None and incoming_built is not None
+                        and incoming_built < current_built and incoming_points <= current_points):
+                    raise ValueError(
+                        f"upstream payload is older (built_at {incoming_built:.0f} < {current_built:.0f}) "
+                        f"and no richer ({incoming_points} vs {current_points} points); keeping last-known-good"
                     )
                 now = self.clock()
                 payload = dict(data)
@@ -326,9 +344,26 @@ class CacheManager:
                 "cache_revision": self._revision,
             }
 
-    def request_refresh(self):
+    def request_refresh(self, manual=False):
+        if manual:
+            if SYNC_CMD:
+                # Refresh button: pull the freshest backbone from Aurora first,
+                # then re-read the file it just wrote, inline, so the response
+                # to the button press reflects the new payload.
+                try:
+                    with open(SYNC_LOG, "ab") as log:
+                        subprocess.run(
+                            SYNC_CMD, shell=True, check=False,
+                            timeout=SYNC_TIMEOUT,
+                            stdout=log, stderr=subprocess.STDOUT,
+                        )
+                except (OSError, subprocess.SubprocessError) as error:
+                    self._last_error = f"aurora pull failed: {error}"
+            # Refresh synchronously so the button's response reflects the new
+            # payload; otherwise the 20s background tick races the user's click.
+            self.refresh()
+            return
         self._wake.set()
-
     def start(self):
         if self._thread and self._thread.is_alive():
             return
@@ -336,6 +371,18 @@ class CacheManager:
         self._thread.start()
 
     def _run(self):
+        if self.refresh_seconds <= 0:
+            # Manual-only mode: wait for the refresh button. First wake still
+            # loads whatever is already on disk so the page has something to show.
+            self._wake.clear()
+            self.refresh()
+            while not self._stop.is_set():
+                self._wake.wait()
+                self._wake.clear()
+                if self._stop.is_set():
+                    return
+                self.refresh()
+            return
         while not self._stop.is_set():
             self._wake.clear()
             self.refresh()
@@ -372,7 +419,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         if self.path.split("?")[0] == "/api/refresh":
-            MANAGER.request_refresh()
+            MANAGER.request_refresh(manual=True)
             self._json({"accepted": True}, 202)
         else:
             self.send_error(404)

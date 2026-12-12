@@ -303,3 +303,44 @@ if __name__ == "__main__":
         manager = self.manager(mostly_intact)
         self.assertTrue(manager.refresh())
         self.assertEqual(len(manager.snapshot()["chains"]["run"]["series"]["loss"]), 450)
+
+    def test_older_upstream_payload_cannot_replace_newer_good_cache(self):
+        good = {
+            "chains": {
+                "run": {"series": {"loss": [[i, 1.0] for i in range(300)]}},
+            },
+            "cached_at": 950,
+            "cache_revision": 4,
+            "built_at": 2000.0,
+        }
+        self.cache_file.write_text(json.dumps(good))
+        original = self.cache_file.read_text()
+
+        def older(*args):
+            return ({"chains": {"run": {"series": {"loss": [[i, 1.0] for i in range(250)]}}},
+                     "built_at": 1000.0}, None, None)
+
+        manager = self.manager(older)
+        self.assertFalse(manager.refresh())
+        snapshot = manager.snapshot()
+        self.assertEqual(snapshot["built_at"], 2000.0)
+        self.assertIn("older", snapshot["cache_error"])
+        self.assertEqual(self.cache_file.read_text(), original)
+
+    def test_richer_but_older_payload_is_accepted(self):
+        good = {
+            "chains": {
+                "run": {"series": {"loss": [[i, 1.0] for i in range(300)]}},
+            },
+            "cached_at": 950,
+            "built_at": 2000.0,
+        }
+        self.cache_file.write_text(json.dumps(good))
+
+        def older_richer(*args):
+            return ({"chains": {"run": {"series": {"loss": [[i, 1.0] for i in range(400)]}}},
+                     "built_at": 1000.0}, None, None)
+
+        manager = self.manager(older_richer)
+        self.assertTrue(manager.refresh())
+        self.assertEqual(len(manager.snapshot()["chains"]["run"]["series"]["loss"]), 400)
