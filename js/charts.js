@@ -1,9 +1,12 @@
 // Series colors come from the kitty/ghostty terminal palettes (dark = cyberdream,
 // light = Catppuccin-Latte-derived), deepened on white to hold >=4.5:1 contrast.
 // They live in CSS custom properties so the charts and DOM cannot drift apart.
-const CHART_COLORS_DARK = ["#5ab0ff","#2f8ce0","#0f6ec4","#0a528a","#5adb8f","#2db75f","#0e9140","#07662a","#ffc65c","#e39a1d","#b56f00","#7d4c00","#ff8ad6","#e04fb0","#b02884","#721452"];
-const CHART_COLORS_LIGHT = ["#0070c0","#005a9d","#004578","#002f55","#00823e","#006a2d","#00521f","#003a15","#b35b00","#8f4100","#6b2a00","#471a00","#b4008c","#8c006c","#66004d","#420031"];
+// Union of the saforem2/ambivalent cycle (material-bright hues) and the terminal
+// ANSI palette this dashboard used; order keeps adjacent series maximally distinct.
+const CHART_COLORS_DARK = ["#2196F3","#EF5350","#33d17a","#FFA726","#AE81FF","#26c6da","#ff79c6","#ffeb3b","#5ab0ff","#5adb8f","#ffc65c","#ff8ad6","#009688","#c0c0c0","#f8f8f2","#ff5555"];
+const CHART_COLORS_LIGHT = ["#0d47a1","#b71c1c","#0a8746","#8f4100","#5e2ca5","#00696e","#a1105a","#6b5d00","#0f5aa8","#0d6b3a","#8a5a00","#8e2c68","#00645a","#5a5a5a","#3a3a3a","#a11212"];
 
+const CHART_FONT = '"Iosevka25 Semi-Condensed","Iosevka25",ui-monospace,Menlo,monospace';
 const chartDark = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark";
 const cssVar = (name, fallback) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback; };
 const chartColor = index => {
@@ -35,7 +38,7 @@ const legendOption = (show, theme) => ({
   itemWidth: 14,
   itemHeight: 3,
   itemGap: 10,
-  textStyle: { color: theme.muted, fontSize: 10, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' },
+  textStyle: { color: theme.muted, fontSize: 10, fontFamily: CHART_FONT },
   inactiveColor: theme.tick,
   inactiveBorderColor: theme.tick,
   pageIconColor: theme.muted,
@@ -253,13 +256,13 @@ function createSeriesChart(el, label, items, options={}){
     const option = {
       animation: false,
       grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: showLegend ? 78 : 46, containLabel: true },
-      title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600 } },
+      title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 12, fontWeight: 600, fontFamily: CHART_FONT } },
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "line", label: AXIS_POINTER_LABEL, lineStyle: { color: theme.tick } },
         backgroundColor: cssVar("--card", theme.panel),
         borderColor: theme.tick,
-        textStyle: { color: theme.fg, fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+        textStyle: { color: theme.fg, fontSize: 11, fontFamily: CHART_FONT },
         formatter(params){
           const rows = params.filter(p => p.value && p.value[1] != null);
           if (!rows.length) return "";
@@ -288,20 +291,20 @@ function createSeriesChart(el, label, items, options={}){
       legend: legendOption(showLegend, theme),
       xAxis: {
         type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
-        nameTextStyle: { color: theme.muted, fontSize: 10 },
-        axisLine: { lineStyle: { color: theme.tick } },
-        axisTick: { lineStyle: { color: theme.tick } },
-        axisLabel: { color: theme.muted, fontSize: 9, margin: 6, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
-        splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+        nameTextStyle: { color: theme.muted, fontSize: 10, fontFamily: CHART_FONT },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { color: theme.muted, fontSize: 10, margin: 8, fontFamily: CHART_FONT, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
+        splitLine: { lineStyle: { color: theme.grid, type: "dashed", width: 1 } },
         scale: true,
       },
       yAxis: {
         type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: opts.compact ? 0 : 34,
-        nameTextStyle: { color: theme.muted, fontSize: 11 },
+        nameTextStyle: { color: theme.muted, fontSize: 11, fontFamily: CHART_FONT },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 10, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
-        splitLine: { lineStyle: { color: theme.grid, type: "dashed" } },
+        axisLabel: { color: theme.muted, fontSize: 10, margin: 8, fontFamily: CHART_FONT, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
+        splitLine: { lineStyle: { color: theme.grid, type: "dashed", width: 1 } },
         min: (yMin != null && yMax != null) ? yMin : null,
         max: (yMin != null && yMax != null) ? yMax : null,
         scale: true,
