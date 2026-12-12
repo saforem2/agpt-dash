@@ -38,12 +38,12 @@ const legendOption = (show, theme) => ({
   itemWidth: 14,
   itemHeight: 3,
   itemGap: 10,
-  textStyle: { color: theme.muted, fontSize: 12.5, fontFamily: CHART_FONT },
+  textStyle: { color: theme.muted, fontSize: 14, fontFamily: CHART_FONT },
   inactiveColor: theme.tick,
   inactiveBorderColor: theme.tick,
   pageIconColor: theme.muted,
   pageIconInactiveColor: theme.tick,
-  pageTextStyle: { color: theme.muted, fontSize: 11 },
+  pageTextStyle: { color: theme.muted, fontSize: 12 },
   tooltip: { show: true },
 });
 
@@ -256,13 +256,13 @@ function createSeriesChart(el, label, items, options={}){
     const option = {
       animation: false,
       grid: { left: 0, right: 0, top: opts.title === false ? 4 : 24, bottom: showLegend ? 78 : 46, containLabel: true },
-      title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 14, fontWeight: 600, fontFamily: CHART_FONT } },
+      title: opts.title === false ? undefined : { text: opts.title || label, left: "center", top: 0, textStyle: { color: theme.fg, fontSize: 15, fontWeight: 600, fontFamily: CHART_FONT } },
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "line", label: AXIS_POINTER_LABEL, lineStyle: { color: theme.tick } },
         backgroundColor: cssVar("--card", theme.panel),
         borderColor: theme.tick,
-        textStyle: { color: theme.fg, fontSize: 13, fontFamily: CHART_FONT },
+        textStyle: { color: theme.fg, fontSize: 14, fontFamily: CHART_FONT },
         formatter(params){
           const rows = params.filter(p => p.value && p.value[1] != null);
           if (!rows.length) return "";
@@ -291,19 +291,19 @@ function createSeriesChart(el, label, items, options={}){
       legend: legendOption(showLegend, theme),
       xAxis: {
         type: "value", name: opts.compact ? "" : xLabel, nameLocation: "middle", nameGap: 18,
-        nameTextStyle: { color: theme.muted, fontSize: 13, fontFamily: CHART_FONT },
+        nameTextStyle: { color: theme.muted, fontSize: 14, fontFamily: CHART_FONT },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11.5, margin: 8, fontFamily: CHART_FONT, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
+        axisLabel: { color: theme.muted, fontSize: 13, margin: 8, fontFamily: CHART_FONT, formatter: v => opts.progressAxis ? `${v}%` : (opts.tokensAxis ? `${v}` : Math.round(v).toLocaleString()) },
         splitLine: { lineStyle: { color: theme.grid, type: "dashed", width: 1 } },
         scale: true,
       },
       yAxis: {
         type: opts.logY ? "log" : "value", name: opts.compact ? "" : label, nameLocation: "middle", nameGap: opts.compact ? 0 : 34,
-        nameTextStyle: { color: theme.muted, fontSize: 13, fontFamily: CHART_FONT },
+        nameTextStyle: { color: theme.muted, fontSize: 14, fontFamily: CHART_FONT },
         axisLine: { show: false },
         axisTick: { show: false },
-        axisLabel: { color: theme.muted, fontSize: 11.5, margin: 8, fontFamily: CHART_FONT, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
+        axisLabel: { color: theme.muted, fontSize: 13, margin: 8, fontFamily: CHART_FONT, formatter: v => { const n = Number(v); if (!Number.isFinite(n)) return String(v); if (opts.scientific) return n.toExponential(1); const a = Math.abs(n); if (a !== 0 && (a >= 1e6 || a < 1e-2)) return n.toExponential(1); return String(Number(n.toPrecision(3))); } },
         splitLine: { lineStyle: { color: theme.grid, type: "dashed", width: 1 } },
         min: (yMin != null && yMax != null) ? yMin : null,
         max: (yMin != null && yMax != null) ? yMax : null,
@@ -312,7 +312,7 @@ function createSeriesChart(el, label, items, options={}){
       dataZoom: [
         { type: "inside", xAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: true, moveOnMouseMove: true, moveOnMouseWheel: false, zoomLock: false },
         { type: "inside", yAxisIndex: 0, throttle: 40, filterMode: "none", zoomOnMouseWheel: false, moveOnMouseMove: false, moveOnMouseWheel: false, zoomLock: false },
-        { type: "slider", xAxisIndex: 0, height: 12, bottom: 2, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 10.5, fontFamily: CHART_FONT }, brushSelect: true },
+        { type: "slider", xAxisIndex: 0, height: 12, bottom: 2, borderColor: "transparent", backgroundColor: "transparent", fillerColor: "rgba(128,128,128,0.18)", handleStyle: { color: theme.tick, borderColor: theme.muted }, moveHandleSize: 4, dataBackground: { lineStyle: { color: theme.tick }, areaStyle: { color: theme.tick, opacity: 0.15 } }, textStyle: { color: theme.muted, fontSize: 12, fontFamily: CHART_FONT }, brushSelect: true },
       ],
       series,
     };
