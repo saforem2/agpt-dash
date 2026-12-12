@@ -175,6 +175,7 @@ function createSeriesChart(el, label, items, options={}){
   let ro = null;
   let preparedCache = [];
   let logY = false;
+  let appliedXRangeKey = undefined; // JSON of last applied {lo,hi} range; undefined = never applied
   const legendKey = options.legendKey ? `agpt-chart-legend:${options.legendKey}` : null;
   let showLegend = false;
   if (legendKey) { try { showLegend = localStorage.getItem(legendKey) === '1'; } catch {} }
@@ -212,8 +213,10 @@ function createSeriesChart(el, label, items, options={}){
     if (ro) { try { ro.disconnect(); } catch {} ro = null; }
     if (chart) { unregisterPointerSync(chart); try { chart.dispose(); } catch {} chart = null; }
   };
+  const optsXRangeRef = { current: null };
   const update = (nextItems, nextOptions) => {
     const opts = nextOptions || options;
+    optsXRangeRef.current = "xRange" in opts ? (opts.xRange ?? null) : optsXRangeRef.current;
     const smooth = !!opts.smooth;
     const prepared = (nextItems || [])
       .filter(item => Array.isArray(item.data) && item.data.length > 1)
@@ -333,6 +336,7 @@ function createSeriesChart(el, label, items, options={}){
     if (legendSelection) {
       try { c.setOption({ legend: { selected: legendSelection, show: showLegend } }); } catch {}
     }
+    syncXRange();
     return c;
   };
   const setLegendVisible = (show) => {
@@ -344,6 +348,32 @@ function createSeriesChart(el, label, items, options={}){
     try { chart.resize(); } catch {}
   };
   const resetZoom = () => { if (!chart) return; try { chart.dispatchAction({ type: 'restore' }); } catch {} };
+  // Global x-axis limits: applied as the dataZoom window (same state the wheel/slider
+  // manipulate), not as a hard axis min/max, so the user can keep zooming afterwards.
+  const applyXRange = (range) => {
+    if (!chart) return;
+    const idx = (chart.getOption().dataZoom || []).map((d, i) => i).filter(i => {
+      const d = chart.getOption().dataZoom[i];
+      return Array.isArray(d.xAxisIndex) ? d.xAxisIndex.includes(0) : d.xAxisIndex === 0;
+    });
+    if (!idx.length) return;
+    try {
+      if (!range) { chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: idx, start: 0, end: 100 }); return; }
+      const ext = xExtent(chart) || [0, 1];
+      let lo = Number.isFinite(range.lo) ? range.lo : ext[0];
+      let hi = Number.isFinite(range.hi) ? range.hi : ext[1];
+      lo = Math.max(ext[0], Math.min(lo, ext[1]));
+      hi = Math.max(ext[0], Math.min(hi, ext[1]));
+      if (!(lo < hi)) return;
+      chart.dispatchAction({ type: 'dataZoom', dataZoomIndex: idx, startValue: lo, endValue: hi });
+    } catch {}
+  };
+  const syncXRange = () => {
+    const key = JSON.stringify(optsXRangeRef.current ?? null);
+    if (key === appliedXRangeKey) return;
+    appliedXRangeKey = key;
+    applyXRange(optsXRangeRef.current);
+  };
   // Zoom the y axis to the data currently inside the x window (with a small pad).
   // Lets the user keep the x position and re-fit magnitude after panning/zooming.
   const fitYZoom = () => {
@@ -386,6 +416,7 @@ function createSeriesChart(el, label, items, options={}){
     fitYZoom,
     setLegendVisible,
     isLegendVisible: () => showLegend,
+    setXRange: range => { optsXRangeRef.current = range ?? null; appliedXRangeKey = undefined; syncXRange(); },
     dispose,
   };
   update(items, options);

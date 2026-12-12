@@ -294,3 +294,13 @@ h1{ font-size:26px; } h2{ font-size:18px; } h3{ font-size:15px; color:var(--mute
 .chart-legend-toggle:hover{ color:var(--accent); border-color:var(--accent); }
 .chart-legend-toggle.on,.chart-legend-toggle[aria-pressed="true"]{ color:var(--accent-ink); background:var(--accent); border-color:var(--accent); }
 .chart-modal-card h3 .chart-legend-toggle{ float:right; margin-left:12px; vertical-align:middle; }
+.x-range{ display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border:1px solid var(--line-soft); border-radius:6px; background:var(--control); }
+.x-range-label{ color:var(--muted); font-size:12px; }
+.x-range-sep{ color:var(--muted); font-size:12px; }
+.x-range-input{ width:70px; min-width:0; background:transparent; border:0; outline:none; color:var(--fg); font:inherit; font-size:13px; font-variant-numeric:tabular-nums; padding:2px 2px; border-bottom:1px solid transparent; }
+.x-range-input:focus{ border-bottom-color:var(--accent); }
+.x-range-input:invalid{ color:var(--stale); border-bottom-color:var(--stale); }
+.x-range-input::-webkit-outer-spin-button,.x-range-input::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+.x-range-input[type="number"]{ -moz-appearance:textfield; }
+.x-range-clear{ appearance:none; border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:15px; line-height:1; padding:0 3px; border-radius:4px; }
+.x-range-clear:hover{ color:var(--accent); }
